@@ -5,7 +5,13 @@ declare global {
 	var __cxlRunner: ((command: RunnerCommand) => Promise<Result> | Result) | undefined;
 }
 
+function throwCallbackError(error: Error): never {
+	throw error;
+}
+
 const suite = spec('spec', s => {
+	const runner = globalThis.__cxlRunner;
+
 	s.test('should load', a => {
 		a.ok(spec);
 	});
@@ -99,6 +105,43 @@ const suite = spec('spec', s => {
 		await assertions.run();
 
 		a.equalValues(order, ['first start', 'second', 'first end']);
+	});
+
+	s.test('testElement callback failures', async a => {
+		if ((await runner?.({ type: 'testElement' }))?.success) {
+			const syncError = new Error('synchronous callback error');
+			const asyncError = new Error('asynchronous callback error');
+			const order: string[] = [];
+			const assertions = spec('element callbacks', s => {
+				s.testElement('throws', a => {
+					order.push('sync');
+					a.ok(true);
+					throwCallbackError(syncError);
+				});
+				s.testElement('rejects', async a => {
+					a.ok(true);
+					await Promise.resolve();
+					order.push('async');
+					throwCallbackError(asyncError);
+				});
+				s.testElement('runs next', a => {
+					order.push('next');
+					a.ok(true);
+				});
+			});
+			await assertions.run();
+
+			const { tests } = assertions.toJSON();
+			a.equalValues(order, ['sync', 'async', 'next']);
+			a.equalValues(
+				tests.map(test => test.results.map(result => result.success)),
+				[[true, false], [true, false], [true]],
+			);
+			a.equal(tests[0]?.results[1]?.failureMessage, syncError.message);
+			a.equal(tests[0]?.results[1]?.stack, syncError.stack);
+			a.equal(tests[1]?.results[1]?.failureMessage, asyncError.message);
+			a.equal(tests[1]?.results[1]?.stack, asyncError.stack);
+		} else a.ok(true, 'testElement method not supported');
 	});
 
 	s.test('proxy registrations are released by their owner', async a => {

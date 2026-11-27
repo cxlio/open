@@ -529,8 +529,7 @@ export abstract class TestApiBase<T extends TestApiBase<T>> {
 	};
 
 	testElement = (name: string, testFn: TestFn<T>) => {
-		return this.test(name, async b => {
-			const a = b;
+		return this.test(name, async a => {
 			a.setTimeout(60000);
 			if (
 				typeof __cxlRunner === 'undefined' ||
@@ -539,19 +538,9 @@ export abstract class TestApiBase<T extends TestApiBase<T>> {
 				console.warn('testElement method not supported');
 				a.ok(true, 'testElement method not supported');
 			} else {
-				testQueue = testQueue.then(async () => {
-					try {
-						return await testFn(b);
-					} catch (e) {
-						console.error(
-							this.$test.name,
-							a.$test.name,
-							a.dom.id,
-							e,
-						);
-					}
-				});
-				await testQueue;
+				const result = testQueue.then(() => testFn(a));
+				testQueue = result.catch(() => undefined);
+				await result;
 			}
 		});
 	};
@@ -1103,11 +1092,12 @@ export class Test<T extends TestApiBase<T> = TestApi> {
 				);
 			}, time);
 
-			promise.then(() => {
-				this.completed = true;
-				clearTimeout(timeoutId);
-				resolve();
-			}, reject);
+			promise
+				.finally(() => clearTimeout(timeoutId))
+				.then(() => {
+					this.completed = true;
+					resolve();
+				}, reject);
 		});
 	}
 

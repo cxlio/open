@@ -32,6 +32,7 @@ export type SpecRunner = Omit<SpecRunnerOptions, '$' | 'grep'> & {
 	importmap?: string;
 	reportPath: string;
 	documentPath?: string;
+	benchmarkPolicy?: 'compare' | 'capture' | 'report';
 	grep?: RegExp;
 	onGeneratedFile?: (path: string) => void;
 	sources: Map<string, Output>;

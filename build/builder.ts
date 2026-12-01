@@ -53,6 +53,9 @@ export const buildParameters = {
 		type: 'string',
 		help: 'Run only tests whose full name matches the pattern.',
 	},
+	updateBaselines: {
+		help: 'Capture a timing baseline on the benchmark target instead of comparing.',
+	},
 	packages: {
 		type: 'string',
 		help: 'Build comma-separated package directories in one process.',

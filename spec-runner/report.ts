@@ -259,7 +259,7 @@ function summarizeCoverage(
 	};
 }
 
-function renderTestReport(test: JsonResult): TestReport {
+export function renderTestReport(test: JsonResult): TestReport {
 	if (test.skipped)
 		return {
 			name: test.name,

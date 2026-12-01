@@ -13,6 +13,7 @@ import { generateReport } from './report.js';
 import { writeSpecificationDocument } from './specification-file.js';
 import { ProxyManager } from './runner-puppeteer.js';
 import {
+	getHostBenchmarkInstrumentation,
 	getNodeBenchmarkEnvironment,
 	processBenchmarks,
 } from './benchmark.js';
@@ -118,18 +119,7 @@ export default async function runNode(app: SpecRunner) {
 		if (app.documentPath) app.onGeneratedFile?.(app.documentPath);
 	}
 
-	async function processSuite(suite: JsonResult) {
-		return processBenchmarks(
-			suite,
-			getNodeBenchmarkEnvironment(),
-			app.baselinePath,
-			!!app.updateBaselines,
-			app.onGeneratedFile,
-		);
-	}
-
 	const entryFile = app.entryFile;
-	const session = new inspector.Session();
 	const suitePath = resolve(entryFile);
 	if (app.verbose) {
 		app.log(`Runner: Node ${process.version}`);
@@ -142,16 +132,20 @@ export default async function runNode(app: SpecRunner) {
 		inspector.waitForDebugger();
 	}
 
-	session.connect();
+	const instrumentation = getHostBenchmarkInstrumentation();
 
 	if (app.ignoreCoverage) {
 		const suite = await runSuite();
-		const benchmark = await processSuite(suite);
+		const benchmark = await processBenchmarks(
+			suite, getNodeBenchmarkEnvironment, app, false, instrumentation,
+		);
 		await writeDocument(suite);
 		const report = await generateReport(suite);
 		report.benchmark = benchmark;
 		return report;
 	} else {
+		const session = new inspector.Session();
+		session.connect();
 		const { result, coverage } = await recordCoverage(
 			session,
 			runSuite,
@@ -161,7 +155,9 @@ export default async function runNode(app: SpecRunner) {
 			console.log('Press any key to continue');
 			await new Promise(res => process.stdin.once('data', res));
 		}
-		const benchmark = await processSuite(result);
+		const benchmark = await processBenchmarks(
+			result, getNodeBenchmarkEnvironment, app, true, instrumentation,
+		);
 		await writeDocument(result);
 		const report = await generateReport(result, coverage, {
 			entryFile: app.entryFile,

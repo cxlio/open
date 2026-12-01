@@ -15,6 +15,7 @@ import {
 	specificationCss,
 } from './specification.js';
 import { mkdtemp, readFile, rm, writeFile } from 'fs/promises';
+import { existsSync } from 'fs';
 import { execFile } from 'child_process';
 import { createServer } from 'http';
 import { tmpdir } from 'os';
@@ -33,22 +34,27 @@ function assertPortAvailable(port: number) {
 const cliImportMap = `data:text/javascript,${encodeURIComponent(`
 import { registerImportMap } from ${JSON.stringify(new URL('./importmap.js', import.meta.url).href)};
 registerImportMap(
-	{ imports: { '@cxl/program': '../program/index.js' } },
+	{ imports: { '@cxl/program': '../program/index.js', '@cxl/spec': '../spec/index.js' } },
 	${JSON.stringify(import.meta.dirname)},
 );`)}`;
 
-function runFailingCli(args: string[]) {
-	return new Promise<{ stdout: string; stderr: string }>(resolve => {
+function runFailingCli(
+	args: string[],
+	nodeFlags: string[] = [],
+	env: NodeJS.ProcessEnv = process.env,
+) {
+	return new Promise<{ stdout: string; stderr: string; code?: string | number }>(resolve => {
 		execFile(
 			process.execPath,
 			[
+				...nodeFlags,
 				'--import',
 				cliImportMap,
 				join(import.meta.dirname, 'index.js'),
 				...args,
 			],
-			{ cwd: import.meta.dirname },
-			(_error, stdout, stderr) => resolve({ stdout, stderr }),
+			{ cwd: import.meta.dirname, env },
+			(error, stdout, stderr) => resolve({ stdout, stderr, code: error?.code ?? undefined }),
 		);
 	});
 }
@@ -1029,39 +1035,80 @@ export default spec('managed proxy fixture', async s => {
 
 	s.test('benchmark baselines', async a => {
 		const dir = await mkdtemp(join(tmpdir(), 'cxl-benchmark-'));
+		const path = join(dir, 'benchmark.json');
+		const withoutMachineId = () => ({ ...environment, cpu: 'unknown' });
+		const getEnvironment = () => ({ ...withoutMachineId(), machine: 'machine-a' });
+		const options = { baselinePath: dir };
+		const result = (suite: JsonResult) => suite.tests[0]?.results[0];
 		try {
-			await processBenchmarks(benchmarkSuite(1), environment, dir);
-			await processBenchmarks(
-				benchmarkSuite(2),
-				{ ...environment, cpu: 'cpu-b' },
-				dir,
+			const missingSuite = benchmarkSuite(1);
+			const missing = await processBenchmarks(
+				missingSuite, getEnvironment, options, false,
 			);
-			const baseline = JSON.parse(
-				await readFile(join(dir, 'benchmark.json'), 'utf8'),
-			) as { environments: Record<string, unknown> };
-			a.equal(Object.keys(baseline.environments).length, 2);
+			a.equal(missing?.benchmarks['suite > case']?.comparison.status, 'new');
+			a.equal(result(missingSuite)?.success, false);
+			a.equal(existsSync(path), false);
+
+			const refusedCapture = benchmarkSuite(1);
+			await processBenchmarks(refusedCapture, withoutMachineId, {
+				...options, updateBaselines: true,
+			}, false);
+			a.equal(result(refusedCapture)?.success, false);
+			a.equal(existsSync(path), false);
+
+			await processBenchmarks(
+				benchmarkSuite(1), getEnvironment, { ...options, updateBaselines: true }, false,
+			);
+			await processBenchmarks(
+				benchmarkSuite(2), () => ({ ...getEnvironment(), machine: 'machine-b' }),
+				{ ...options, updateBaselines: true },
+				false,
+			);
+			const baseline = await readFile(path, 'utf8');
+
+			const matched = benchmarkSuite(1);
+			await processBenchmarks(matched, getEnvironment, options, false);
+			a.equal(result(matched)?.success, true);
+
+			const ambiguous = benchmarkSuite(2);
+			await processBenchmarks(ambiguous, withoutMachineId, {
+				baselinePath: dir, benchmarkPolicy: 'compare',
+			}, false);
+			a.equal(result(ambiguous)?.success, false);
+			a.ok(result(ambiguous)?.failureMessage.includes('No usable machine ID'));
+
+			const otherHost = benchmarkSuite(1);
+			await processBenchmarks(otherHost, () => ({ ...getEnvironment(), machine: 'machine-c' }), options, false);
+			a.equal(result(otherHost)?.success, false);
+
+			const renamed = { ...benchmarkSuite(1), name: 'renamed' };
+			await processBenchmarks(renamed, getEnvironment, options, false);
+			a.equal(result(renamed)?.success, false);
+
+			const duplicate = benchmarkSuite(1);
+			duplicate.tests.push(...benchmarkSuite(1).tests);
+			const ambiguousReference = await processBenchmarks(duplicate, getEnvironment, options, false);
+			a.equal(ambiguousReference?.benchmarks['suite > case']?.comparison.status, 'incompatible');
+			a.ok(duplicate.tests.every(test => test.results[0]?.success === false));
 
 			const regressionSuite = benchmarkSuite(2);
 			const regression = await processBenchmarks(
-				regressionSuite,
-				environment,
-				dir,
+				regressionSuite, getEnvironment, options, false,
 			);
 			a.equal(
 				regression?.benchmarks['suite > case']?.comparison.status,
 				'regressed',
 			);
-			a.equal(regressionSuite.tests[0]?.results[0]?.success, false);
+			a.equal(result(regressionSuite)?.success, false);
 
-			const incompatible = await processBenchmarks(
-				benchmarkSuite(1, 2),
-				environment,
-				dir,
-			);
+			const incompatibleSuite = benchmarkSuite(1, 2);
+			const incompatible = await processBenchmarks(incompatibleSuite, getEnvironment, options, false);
 			a.equal(
 				incompatible?.benchmarks['suite > case']?.comparison.status,
 				'incompatible',
 			);
+			a.equal(result(incompatibleSuite)?.success, false);
+			a.equal(await readFile(path, 'utf8'), baseline);
 		} finally {
 			await rm(dir, { recursive: true, force: true });
 		}
@@ -1077,6 +1124,7 @@ export default spec('managed proxy fixture', async s => {
 				importmap: browserImportmap,
 				vfsRoot: '../',
 				ignoreCoverage: true,
+				benchmarkPolicy: 'report',
 				updateBaselines: false,
 				baselinePath: dir,
 				reportPath: 'benchmark-report.json',
@@ -1085,6 +1133,30 @@ export default spec('managed proxy fixture', async s => {
 			});
 			a.equal(report.success, true);
 			a.equal(Object.keys(report.benchmark?.benchmarks ?? {}).length, 2);
+			a.equal(existsSync(join(dir, 'benchmark.json')), false);
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	s.test('benchmark capture preserves the reference on failed or filtered runs', async a => {
+		const dir = await mkdtemp(join(tmpdir(), 'cxl-benchmark-capture-'));
+		const path = join(dir, 'benchmark.json');
+		const options = { baselinePath: dir, updateBaselines: true };
+		const getEnvironment = () => ({ ...environment, machine: 'machine-a' });
+		try {
+			await processBenchmarks(benchmarkSuite(1), getEnvironment, options, false);
+			const baseline = await readFile(path, 'utf8');
+			const failed = benchmarkSuite(2);
+			failed.results.push({ success: false, failureMessage: 'Another benchmark failed' });
+			await processBenchmarks(failed, getEnvironment, options, false);
+			a.equal(await readFile(path, 'utf8'), baseline);
+
+			const filtered = benchmarkSuite(3);
+			const filteredOptions = { ...options, grep: /case/ };
+			await processBenchmarks(filtered, getEnvironment, filteredOptions, false);
+			a.equal(filtered.tests[0]?.results[0]?.success, false);
+			a.equal(await readFile(path, 'utf8'), baseline);
 		} finally {
 			await rm(dir, { recursive: true, force: true });
 		}
@@ -1092,22 +1164,66 @@ export default spec('managed proxy fixture', async s => {
 
 	s.test('node benchmark execution', async a => {
 		const dir = await mkdtemp(join(tmpdir(), 'cxl-benchmark-node-'));
+		const path = join(dir, 'benchmark.json');
 		try {
-			const report = await run({
+			const options = {
 				node: true,
 				mjs: true,
 				entryFile: './test-benchmark-node-fixture.js',
-				ignoreCoverage: true,
-				updateBaselines: false,
 				baselinePath: dir,
 				reportPath: 'benchmark-report.json',
 				sources: new Map(),
 				log: console.log.bind(console),
+			};
+			const report = await run({
+				...options, ignoreCoverage: true, updateBaselines: true,
 			});
 			a.equal(report.success, true);
 			a.equal(Object.keys(report.benchmark?.benchmarks ?? {}).length, 1);
 			a.ok(report.benchmark?.fingerprint.browser.startsWith('Node/'));
-			a.ok((await readFile(join(dir, 'benchmark.json'), 'utf8')).length > 0);
+			a.ok(/^[a-f\d]{64}$/.test(report.benchmark?.fingerprint.machine ?? ''));
+			const baseline = await readFile(path, 'utf8');
+			const covered = await run(options);
+			a.ok(covered.coverage);
+			a.equal(covered.success, true);
+			a.equal(Object.values(covered.benchmark?.benchmarks ?? {})[0]?.comparison.status, 'not-compared');
+
+			for (const benchmarkPolicy of ['compare', 'capture'] as const) {
+				const blocked = await run({ ...options, benchmarkPolicy });
+				a.ok(blocked.coverage);
+				a.equal(blocked.success, false);
+				a.ok(blocked.benchmark?.environment !== report.benchmark?.environment);
+				a.ok(Object.values(blocked.benchmark?.benchmarks ?? {})[0]?.comparison.reason?.includes('--ignoreCoverage'));
+				a.equal(await readFile(path, 'utf8'), baseline);
+			}
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	s.test('instrumented benchmark capture', async a => {
+		const dir = await mkdtemp(join(tmpdir(), 'cxl-instrumented-benchmark-'));
+		try {
+			const { code, stderr } = await runFailingCli(
+				[
+					'./test-benchmark-node-fixture.js',
+					'--node', '--ignoreCoverage',
+					'--baselinePath', dir, '--updateBaselines',
+					'--reportPath', join(dir, 'report.json'),
+					'--documentPath', join(dir, 'report.html'),
+				],
+				[
+					'--inspect=0',
+					'--cpu-prof', `--cpu-prof-dir=${dir}`,
+					'--trace-event-categories=node',
+					`--trace-event-file-pattern=${join(dir, 'trace.json')}`,
+				],
+				{ ...process.env, NODE_V8_COVERAGE: join(dir, 'coverage') },
+			);
+			a.equal(code, 1);
+			for (const reason of ['the Node debugger', '--cpu-prof', 'Node trace events', 'NODE_V8_COVERAGE'])
+				a.ok(stderr.includes(reason), stderr);
+			a.equal(existsSync(join(dir, 'benchmark.json')), false);
 		} finally {
 			await rm(dir, { recursive: true, force: true });
 		}

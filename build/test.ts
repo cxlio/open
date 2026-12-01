@@ -1,4 +1,5 @@
 import { spec, TestApi } from '@cxl/spec';
+import { existsSync } from 'fs';
 import {
 	cp,
 	mkdir,
@@ -63,6 +64,7 @@ import { eslintTsconfig } from './lint.js';
 import { getLintTsconfigs } from './library.js';
 import { cachedBuild, esbuild as bundle, rx } from './index.js';
 import { registerImportMap } from '@cxl/spec-runner/importmap.js';
+import type { Report } from '@cxl/spec-runner/report.js';
 import * as ts from 'typescript';
 
 const execFileAsync = promisify(execFile);
@@ -1219,6 +1221,7 @@ void unused;
 					'  -h, --help           Show help.',
 					'  --verbose            Print detailed build output.',
 					'  --grep <string>      Run only tests whose full name matches the pattern.',
+					'  --updateBaselines    Capture a timing baseline on the benchmark target instead of comparing.',
 					'  --packages <string>  Build comma-separated package directories in one process.',
 				].join('\n'),
 			);
@@ -2867,47 +2870,149 @@ process.stdout.write(output.source);`,
 	});
 
 	cli.test('benchmark target', async a => {
+		const args: string[] = [];
+		const capture = ['--updateBaselines'];
+		const filteredCapture = [...capture, '--grep', 'timer operation'];
+
+		const rootDir = await mkdtemp(join(tmpdir(), 'cxl-build-benchmark-'));
+		const packageDir = join(rootDir, 'fixture');
+		a.afterAll(() => rm(rootDir, { recursive: true, force: true }));
+		await mkdir(packageDir);
+		await writeFile(join(rootDir, 'package.json'), '{"name":"root","type":"module"}');
+		await writeFile(join(packageDir, 'package.json'), '{"name":"fixture"}');
+		const source = `import { setTimeout } from 'node:timers/promises';
+import { spec } from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, '../spec/index.js')).href)};
+export default spec('fixture', s => s.test('timer operation', a =>
+	a.benchmark(() => setTimeout(process.env.CXL_TEST_SLOW_BENCHMARK ? 16 : 2),
+		{ warmup: 0, sampleTime: 2, samples: 7, maxRegression: 100 })
+));
+`;
+		const script = withWorkspaceImportMap(
+			`const build = await import(${JSON.stringify(pathToFileURL(join(import.meta.dirname, 'spec.js')).href)});
+const steps = JSON.parse(process.argv[2]);
+const outcomes = [];
+for (const { outputDir, args, slow, ordinary } of steps) {
+	process.argv.splice(2, process.argv.length, ...args);
+	if (slow) process.env.CXL_TEST_SLOW_BENCHMARK = '1';
+	let failure;
+	try {
+		const options = { appId: 'fixture', outputDir, node: true };
+		if (ordinary)
+			await build.runTests({ ...options, entryFile: './test-benchmark.js', grep: 'timer operation' });
+		else
+			await build.runBenchmarks(options);
+	} catch (error) {
+		failure = error.message;
+	}
+	const baseline = await readFile('spec/benchmark.json', 'utf8').catch(error => {
+		if (error.code !== 'ENOENT') throw error;
+	});
+	outcomes.push({ failure, baseline });
+}
+console.log(JSON.stringify(outcomes));`,
+		);
+		const path = join(packageDir, 'spec/benchmark.json');
+		async function launch(steps: { args: string[]; slow?: boolean; ordinary?: boolean }[]) {
+			const runs = await Promise.all(steps.map(async (step, index) => {
+				const outputDir = join(rootDir, 'dist', String(index));
+				await mkdir(outputDir, { recursive: true });
+				await writeFile(join(outputDir, 'test-benchmark.js'), source);
+				return { ...step, outputDir };
+			}));
+			const { stdout } = await execFileAsync(
+				process.execPath,
+				['--input-type=module', '--eval', script, 'benchmark', JSON.stringify(runs)],
+				{ cwd: packageDir },
+			);
+			const outcomes: { failure?: string; baseline?: string }[] =
+				JSON.parse(stdout.trimEnd().split('\n').at(-1) ?? '[]');
+			return Promise.all(runs.map(async ({ outputDir, ordinary }, index) => {
+				const reportPath = join(outputDir, ordinary ? 'test-report.json' : 'benchmark-report.json');
+				const report: Report | undefined = existsSync(reportPath)
+					? JSON.parse(await readFile(reportPath, 'utf8'))
+					: undefined;
+				const outcome = outcomes[index];
+				return {
+					...outcome,
+					success: outcome && !outcome.failure,
+					comparison: report?.benchmark?.benchmarks['fixture > timer operation']?.comparison,
+				};
+			}));
+		}
+
 		await runBenchmarks({
 			appId: 'missing-benchmark',
 			outputDir: '../dist/missing-benchmark',
 			node: true,
 		});
+		const [ordinary, missing, refusedMissing, captured, refusedExisting, matched, slower] = await launch([
+			{ args, ordinary: true },
+			{ args },
+			{ args: filteredCapture },
+			{ args: capture },
+			{ args: filteredCapture },
+			{ args },
+			{ args, slow: true },
+		]);
+		a.equal(ordinary?.success, true);
+		a.equal(ordinary?.comparison?.status, 'not-compared');
+		a.equal(missing?.success, false);
+		a.ok(missing?.comparison?.reason?.includes('Missing benchmark baseline'));
+		for (const refused of [refusedMissing, refusedExisting]) {
+			a.equal(refused?.success, false);
+			a.ok(refused?.failure?.includes('--grep') && refused.failure.includes('--updateBaselines'));
+		}
+		a.equal(refusedMissing?.baseline, undefined);
+		a.equal(captured?.success, true);
+		a.ok(captured?.baseline);
+		a.equal(refusedExisting?.baseline, captured?.baseline);
+		a.equal(matched?.success, true);
+		a.equal(slower?.success, false);
+		a.equal(slower?.comparison?.status, 'regressed');
+		a.equal(existsSync(path), true);
+	});
 
-		const rootDir = await mkdtemp(join(tmpdir(), 'cxl-build-benchmark-'));
-		const packageDir = join(rootDir, 'package');
-		const outputDir = join(packageDir, 'dist');
+	cli.test('browser benchmark target respects timing and screenshot policies', async a => {
+		const rootDir = await mkdtemp(join(tmpdir(), 'cxl-build-browser-benchmark-'));
+		const packageDir = join(rootDir, 'fixture');
+		const outputDir = join(rootDir, 'dist/browser');
 		try {
+			await mkdir(join(packageDir, 'spec'), { recursive: true });
 			await mkdir(outputDir, { recursive: true });
-			await writeFile(join(rootDir, 'package.json'), '{"name":"root"}');
-			await writeFile(
-				join(packageDir, 'package.json'),
-				'{"name":"fixture","type":"module"}',
-			);
-			await writeFile(
-				join(outputDir, 'test-benchmark.js'),
-				`import { readdir } from 'fs/promises';
-import { spec } from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, '../spec/index.js')).href)};
-export default spec('fixture', s => s.test('filesystem discovery', a =>
-	a.benchmark(() => readdir(import.meta.dirname), { warmup: 0, sampleTime: 1, samples: 2 })
-));
-`,
-			);
-			const options = { appId: 'fixture', outputDir, node: true };
+			await symlink(join(import.meta.dirname, '../spec'), join(rootDir, 'runtime'), 'dir');
+			await writeFile(join(rootDir, 'package.json'), JSON.stringify({
+				name: 'root', importmap: { '@cxl/spec': '/runtime/index.js' },
+			}));
+			await writeFile(join(packageDir, 'package.json'), '{"name":"fixture"}');
+			await writeFile(join(outputDir, 'test-benchmark.js'), `
+import { spec } from '@cxl/spec';
+export default spec('browser fixture', s => {
+	s.figure('benchmark-figure', '<p>Benchmark fixture</p>');
+	s.test('operation', a => a.benchmark(() => 1, { warmup: 0, sampleTime: 1, samples: 2 }));
+});
+`);
+			const { PNG } = await import('pngjs');
+			const figurePath = join(packageDir, 'spec/benchmark-figure.png');
+			const original = PNG.sync.write(new PNG({ width: 1, height: 1 }));
+			await writeFile(figurePath, original);
+			const options = { appId: 'fixture', outputDir, node: false };
 			const script = withWorkspaceImportMap(
-				`await import(${JSON.stringify(pathToFileURL(join(import.meta.dirname, 'spec.js')).href)}).then(module => module.runBenchmarks(${JSON.stringify(options)}))`,
+				`await import(${JSON.stringify(pathToFileURL(join(import.meta.dirname, 'spec.js')).href)}).then(module => module.runBenchmarks(${JSON.stringify(options)}));`,
 			);
-			await new Promise<void>((resolve, reject) => {
-				execFile(
-					process.execPath,
-					['--input-type=module', '--eval', script],
-					{ cwd: packageDir },
-					error => (error ? reject(error) : resolve()),
-				);
-			});
-			const report = JSON.parse(
-				await readFile(join(outputDir, 'benchmark-report.json'), 'utf8'),
-			) as { benchmark?: { fingerprint: { browser: string } } };
-			a.ok(report.benchmark?.fingerprint.browser.startsWith('Node/'));
+			const code = await execFileAsync(process.execPath, [
+				'--trace-event-categories=node',
+				`--trace-event-file-pattern=${join(rootDir, 'trace.json')}`,
+				'--input-type=module', '--eval', script, 'benchmark',
+				'--updateBaselines',
+			], { cwd: packageDir }).then(() => 0, (error: { code?: number }) => error.code);
+			a.equal(code, 1);
+			const report: Report = JSON.parse(await readFile(join(outputDir, 'benchmark-report.json'), 'utf8'));
+			a.equal(report.success, false);
+			a.ok(report.benchmark?.benchmarks['browser fixture > operation']?.comparison.reason?.includes('Node trace events'));
+			a.ok((await readFile(figurePath)).equals(original));
+			const actual = PNG.sync.read(await readFile(join(outputDir, 'spec/benchmark-figure.png')));
+			a.ok(actual.width > 1);
+			a.equal(existsSync(join(packageDir, 'spec/benchmark.json')), false);
 		} finally {
 			await rm(rootDir, { recursive: true, force: true });
 		}

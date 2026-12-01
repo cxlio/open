@@ -15,7 +15,7 @@ import { tmpdir } from 'os';
 import { resolveImport } from './resolve.js';
 import {
 	createBenchmarkEnvironment,
-	hasBenchmarks,
+	getHostBenchmarkInstrumentation,
 	processBenchmarks,
 } from './benchmark.js';
 import type { BenchmarkEnvironment } from './benchmark.js';
@@ -1009,6 +1009,7 @@ async function handleFigureRequest(
 }
 
 export default async function runPuppeteer(app: SpecRunner) {
+	const instrumentation = getHostBenchmarkInstrumentation();
 	const args = [
 		'--no-sandbox',
 		'--disable-setuid-sandbox',
@@ -1033,28 +1034,26 @@ export default async function runPuppeteer(app: SpecRunner) {
 	if (app.disableSecurity) args.push('--disable-web-security');
 
 	const userDataDir = await mkdtemp(join(tmpdir(), 'cxl-spec-runner-'));
-	let browser: Browser | undefined;
+	let browserToClose: Browser | undefined;
 	try {
-		browser = await puppeteer.launch({
+		const browser = (browserToClose = await puppeteer.launch({
 			headless: 'shell',
 			args,
 			env: { ...process.env, HOME: userDataDir },
 			pipe: true,
 			timeout: 5000,
 			userDataDir,
-		});
+		}));
 		if (app.verbose) app.log(`Puppeteer ${await browser.version()}`);
 
 		const { suite, coverage } = await createPage(app, browser, 0);
-		const benchmark = hasBenchmarks(suite)
-			? await processBenchmarks(
-					suite,
-					await getBenchmarkEnvironment(browser, args.join(' ')),
-					app.baselinePath,
-					!!app.updateBaselines,
-					app.onGeneratedFile,
-				)
-			: undefined;
+		const benchmark = await processBenchmarks(
+			suite,
+			() => getBenchmarkEnvironment(browser, args.join(' ')),
+			app,
+			coverage !== undefined,
+			instrumentation,
+		);
 		const report = await generateReport(suite, coverage, {
 			entryFile: app.entryFile,
 			expectedCoverageFiles: app.expectedCoverageFiles,
@@ -1066,7 +1065,7 @@ export default async function runPuppeteer(app: SpecRunner) {
 		report.benchmark = benchmark;
 		return report;
 	} finally {
-		if (browser) await browser.close();
+		await browserToClose?.close();
 		await rm(userDataDir, { recursive: true, force: true });
 	}
 }

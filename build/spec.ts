@@ -3,8 +3,8 @@ import { writeFile } from 'fs/promises';
 import { join, relative, resolve } from 'path';
 import { getPackageBuildOptions } from './npm.js';
 import { fromAsync, of } from '@cxl/rx';
-import { readJson } from '@cxl/program';
-import { buildOutputOptions } from './builder.js';
+import { parseArgv, readJson } from '@cxl/program';
+import { buildOutputOptions, buildParameters } from './builder.js';
 import { getDependencies } from './package.js';
 import { parseTsConfig } from './tsc.js';
 import type { CoverageSummary } from '@cxl/spec-runner/report.js';
@@ -278,6 +278,7 @@ export function runTests({
 				entryFile,
 				expectedCoverageFiles,
 				ignoreCoverage: ignoreTestCoverage,
+				benchmarkPolicy: 'report',
 				grep: parseGrep(grep),
 				baselinePath: `../../${appId}/spec`,
 				reportPath,
@@ -311,6 +312,9 @@ export function runBenchmarks({
 }) {
 	return fromAsync(async () => {
 		if (!existsSync(resolve(outputDir, 'test-benchmark.js'))) return;
+		const { grep, updateBaselines, verbose } = parseArgv(buildParameters);
+		if (updateBaselines && grep !== undefined)
+			throw new Error('Cannot combine --updateBaselines with --grep on the benchmark target');
 		const { run: runSpec } = await import('@cxl/spec-runner/runner.js');
 		const { default: printReport } =
 			await import('@cxl/spec-runner/report-stdout.js');
@@ -321,7 +325,6 @@ export function runBenchmarks({
 		const importmap = node
 			? generateNodeImportMap(rootPkg)
 			: generateImportMap(rootPkg, pkgJson, resolve(outputDir, '../../'));
-		const { verbose } = buildOutputOptions();
 		try {
 			process.chdir(outputDir);
 			const report = await runSpec({
@@ -331,7 +334,7 @@ export function runBenchmarks({
 				vfsRoot: '../../',
 				entryFile: './test-benchmark.js',
 				ignoreCoverage: true,
-				updateBaselines: false,
+				benchmarkPolicy: updateBaselines ? 'capture' : 'compare',
 				baselinePath: `../../${appId}/spec`,
 				reportPath: 'benchmark-report.json',
 				importmap,

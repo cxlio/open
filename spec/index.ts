@@ -145,29 +145,60 @@ interface TestConfig {
 }
 
 class RunSlots {
-	private readonly waiting = new Map<number, () => void>();
-	private next = 0;
+	private readonly waiting = new Map<number, (slot: RunSlots) => void>();
+	private head = 0;
+	private tail = 0;
 
-	constructor(private free: number) {}
+	constructor(
+		private free: number,
+		private readonly parent?: RunSlots,
+	) {}
 
-	acquire() {
-		if (this.free > 0) {
-			this.free--;
-			return;
+	forChildren(owner: object) {
+		return managedProxyCleanup.get(owner)?.size ? new RunSlots(1, this) : this;
+	}
+
+	acquire(): RunSlots | Promise<RunSlots> {
+		for (let scope: RunSlots | undefined = this; scope; scope = scope.parent) {
+			if (scope.free > 0) {
+				scope.free--;
+				return scope;
+			}
 		}
-		return new Promise<void>(resolve => {
-			this.waiting.set(this.next + this.waiting.size, resolve);
+		return new Promise(resolve => {
+			if (!this.parent) {
+				this.waiting.set(this.tail++, resolve);
+				return;
+			}
+			const enrolled: [RunSlots, number][] = [];
+			const resume = (slot: RunSlots) => {
+				for (const [scope, id] of enrolled) scope.waiting.delete(id);
+				resolve(slot);
+			};
+			for (let scope: RunSlots | undefined = this; scope; scope = scope.parent) {
+				const id = scope.tail++;
+				scope.waiting.set(id, resume);
+				enrolled.push([scope, id]);
+			}
 		});
 	}
 
 	release() {
-		const resume = this.waiting.get(this.next);
-		if (resume) {
-			this.waiting.delete(this.next++);
-			resume();
-		} else this.free++;
+		while (this.waiting.size) {
+			const id = this.head++;
+			const resume = this.waiting.get(id);
+			if (resume) {
+				this.waiting.delete(id);
+				resume(this);
+				return;
+			}
+		}
+		this.head = this.tail;
+		this.free++;
 	}
 }
+
+const managedProxyCleanup = new WeakMap<object, Set<() => Promise<void>>>();
 
 let lastTestId = 1;
 let testQueue: Promise<unknown> = Promise.resolve();
@@ -864,13 +895,24 @@ export abstract class TestApiBase<T extends TestApiBase<T>> {
 
 	proxy = (route: string, target: string | ProxyServerInit) => {
 		const registrationId = proxyRegistrationId++;
-		this.afterAll(async () => {
+		const release = async () => {
 			const result = await __cxlRunner({
 				type: 'proxyRelease',
 				registrationId,
 			});
 			if (!result.success) throw new Error(result.failureMessage);
-		});
+		};
+		if (typeof target === 'string') this.afterAll(release);
+		else {
+			const pending =
+				managedProxyCleanup.get(this.$test) ?? new Set<() => Promise<void>>();
+			pending.add(release);
+			managedProxyCleanup.set(this.$test, pending);
+			this.afterAll(() => {
+				pending.delete(release);
+				return release();
+			});
+		}
 		const registration = {
 			route,
 			ownerId: this.id,
@@ -1181,7 +1223,17 @@ export class Test<T extends TestApiBase<T> = TestApi> {
 			this.events.next(ev);
 			await Promise.all(ev.promises);
 		} catch (error) {
-			if (waitForCleanup) await Promise.allSettled(ev.promises);
+			if (waitForCleanup) {
+				const pending = managedProxyCleanup.get(this);
+				if (pending) {
+					for (const release of pending)
+						ev.promises.push(
+							release().catch((reason: Value) => this.reportError(reason)),
+						);
+					pending.clear();
+				}
+				await Promise.allSettled(ev.promises);
+			}
 			throw error;
 		}
 	}
@@ -1195,8 +1247,8 @@ export class Test<T extends TestApiBase<T> = TestApi> {
 		this.promise = undefined;
 		this.skipped = this.shouldSkip(grep, targetPath);
 		if (this.skipped) return this.results;
-		const queued = slots?.acquire();
-		if (queued) await queued;
+		const acquired = slots?.acquire();
+		let slot = acquired instanceof Promise ? await acquired : acquired;
 		const start = performance.now();
 		let syncCompleteNeeded = true;
 
@@ -1208,24 +1260,23 @@ export class Test<T extends TestApiBase<T> = TestApi> {
 			else await promise;
 			syncCompleteNeeded = false;
 			const children = this.only.length ? this.only : this.tests;
-			const running = children.map(test =>
-				test.runTest(grep, targetPath, slots),
-			);
-			if (slots && running.length) await this.waitForChildren(running, slots);
-			else await Promise.all(running);
+			if (children.length) {
+				const childSlots = slots?.forChildren(this);
+				const running = children.map(test =>
+					test.runTest(grep, targetPath, childSlots),
+				);
+				const yielded = childSlots === slots ? slot : undefined;
+				yielded?.release();
+				try {
+					await this.waitForChildren(running, !!slots);
+				} finally {
+					if (yielded) slot = await slots?.acquire();
+				}
+			}
 			if (this.only.length) throw new Error('"only" was used');
-
-			if (
-				!!grep &&
-				!matchesGrep(grep, this.path()) &&
-				this.results.length === 0 &&
-				this.only.every(test => test.skipped) &&
-				this.tests.every(test => test.skipped)
-			)
-				this.skipped = true;
+			this.skipEmptyGroup(grep);
 		} catch (e) {
-			this.pushError(typeof e === 'object' && e !== null ? e : String(e));
-			console.error(String(e));
+			this.reportError(typeof e === 'object' && e !== null ? e : String(e));
 		} finally {
 			try {
 				if (syncCompleteNeeded) await this.emitResult('syncComplete');
@@ -1234,7 +1285,7 @@ export class Test<T extends TestApiBase<T> = TestApi> {
 				await this.emitResult('afterAll', !!slots);
 				this.runTime = performance.now() - start;
 			} finally {
-				slots?.release();
+				slot?.release();
 			}
 		}
 
@@ -1242,30 +1293,40 @@ export class Test<T extends TestApiBase<T> = TestApi> {
 		return this.results;
 	}
 
-	private async waitForChildren(
-		children: Promise<Result[]>[],
-		slots: RunSlots,
-	) {
-		// Waiting for children is not active work. Reacquire before cleanup.
-		slots.release();
-		try {
-			await Promise.all(children);
-		} catch (error) {
-			await Promise.allSettled(children);
-			throw error;
-		} finally {
-			const queued = slots.acquire();
-			if (queued) await queued;
-		}
+	private waitForChildren(children: Promise<Result[]>[], settle: boolean) {
+		const done = Promise.all(children);
+		return settle
+			? done.catch(async error => {
+					await Promise.allSettled(children);
+					throw error;
+				})
+			: done;
+	}
+
+	private skipEmptyGroup(grep?: RegExp) {
+		if (
+			!!grep &&
+			!matchesGrep(grep, this.path()) &&
+			this.results.length === 0 &&
+			this.only.every(test => test.skipped) &&
+			this.tests.every(test => test.skipped)
+		)
+			this.skipped = true;
 	}
 
 	private async emitResult(type: EventType, waitForCleanup?: boolean) {
 		try {
 			await this.emit(type, waitForCleanup);
 		} catch (e) {
-			this.pushError(typeof e === 'object' && e !== null ? e : String(e));
-			console.error(String(e));
+			this.reportError(typeof e === 'object' && e !== null ? e : String(e));
 		}
+	}
+
+	private reportError(error: Value) {
+		this.pushError(
+			typeof error === 'object' && error !== null ? error : String(error),
+		);
+		console.error(String(error));
 	}
 
 	private shouldSkip(grep?: RegExp, targetPath?: string) {

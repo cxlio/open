@@ -42,6 +42,7 @@ function runFailingCli(
 	args: string[],
 	nodeFlags: string[] = [],
 	env: NodeJS.ProcessEnv = process.env,
+	timeout?: number,
 ) {
 	return new Promise<{ stdout: string; stderr: string; code?: string | number }>(resolve => {
 		execFile(
@@ -53,7 +54,7 @@ function runFailingCli(
 				join(import.meta.dirname, 'index.js'),
 				...args,
 			],
-			{ cwd: import.meta.dirname, env },
+			{ cwd: import.meta.dirname, env, timeout, killSignal: 'SIGKILL' },
 			(error, stdout, stderr) => resolve({ stdout, stderr, code: error?.code ?? undefined }),
 		);
 	});
@@ -355,6 +356,137 @@ export default spec('concurrency fixture', s => {
 			a.ok(
 				report.coverage?.some(
 					file => file.url === 'leaf.mjs' && file.blockCovered > 0,
+				),
+			);
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	s.test('node concurrency retains managed service slots through cleanup', async a => {
+		const dir = await mkdtemp(join(import.meta.dirname, 'managed-concurrency-'));
+		try {
+			const fixturePath = join(dir, 'test.mjs');
+			const reportPath = join(dir, 'report.json');
+			const specUrl = import.meta.resolve('@cxl/spec');
+			const servicePath = join(dir, 'service.mjs');
+			await writeFile(
+				servicePath,
+				`import { existsSync, unlinkSync, writeFileSync } from 'node:fs';
+const marker = process.argv[2];
+const parent = Number(process.argv[3]);
+process.on('SIGTERM', () => setTimeout(() => {
+	unlinkSync(marker);
+	process.exit(0);
+}, 25));
+const watchdog = setInterval(() => {
+	try { process.kill(parent, 0); }
+	catch { process.exit(0); }
+	if (existsSync(marker + '.crash')) {
+		clearInterval(watchdog);
+		unlinkSync(marker);
+		process.stderr.write('managed service crash output', () => process.exit(7));
+	}
+}, 50);
+writeFileSync(marker + '.pid', String(process.pid));
+writeFileSync(marker, '');`,
+			);
+			await writeFile(
+				fixturePath,
+				`import { spec } from ${JSON.stringify(specUrl)};
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
+const dir = ${JSON.stringify(dir)};
+const live = () => readdirSync(dir).filter(file => file.endsWith('.live')).length;
+function running(pid) {
+	try { process.kill(pid, 0); return true; }
+	catch (error) {
+		if (error.code !== 'ESRCH') throw error;
+		return false;
+	}
+}
+let peak = 0, finished = 0, firstWave = 0;
+let start;
+const started = new Promise(resolve => { start = resolve; });
+export default spec('managed concurrency fixture', s => {
+	s.afterAll(() => {
+		s.equal(finished, 24, 'all descendants ran');
+		s.equal(peak, 6, 'peak live services');
+		s.equal(live(), 0, 'all services stopped before suite teardown');
+	});
+	for (let i = 0; i < 12; i++) s.test('service ' + i, async g => {
+		if (i < 2) g.afterAll(() => { throw new Error('managed owner cleanup failed'); });
+		const marker = dir + '/' + i + '.live';
+		peak = Math.max(peak, live() + 1);
+		await g.proxy('/managed/' + i, {
+			target: 'http://127.0.0.1:1',
+			command: process.execPath,
+			args: [${JSON.stringify(servicePath)}, marker, String(process.pid)],
+		});
+		while (!existsSync(marker)) await delay(10);
+		peak = Math.max(peak, live());
+		if (i < 6 && ++firstWave === 6) start();
+		g.test('nested group', n => {
+			n.test('work', async a => {
+				await started;
+				await delay(200);
+				finished++;
+				a.ok(existsSync(marker), 'owner service is still live');
+			});
+			n.test('other work', a => {
+				finished++;
+				a.ok(existsSync(marker), 'owner service is still live');
+				if (i === 1) throw new Error('managed descendant failed');
+			});
+			if (i === 1) n.afterAll(async () => {
+				const pid = Number(readFileSync(marker + '.pid', 'utf8'));
+				writeFileSync(marker + '.crash', '');
+				while (running(pid)) await delay(10);
+			});
+		});
+	});
+});`,
+			);
+			const { stdout, stderr } = await runFailingCli(
+				[
+					fixturePath,
+					'--node',
+					'--ignoreCoverage',
+					'--reportPath',
+					reportPath,
+					'--documentPath',
+					join(dir, 'report.html'),
+				],
+				[],
+				undefined,
+				4000,
+			);
+			const report: Report = JSON.parse(await readFile(reportPath, 'utf8'));
+			a.equal(report.summary.testTotal, 49);
+			a.equal(report.summary.failureCount, 4, stdout + stderr);
+			a.ok(
+				report.testReport.tests[0]?.results.some(
+					result => result.failureMessage === 'managed owner cleanup failed',
+				),
+			);
+			const crashed = report.testReport.tests[1];
+			a.ok(
+				crashed?.results.some(
+					result => result.failureMessage === 'managed owner cleanup failed',
+				),
+			);
+			a.ok(
+				crashed?.results.some(
+					result =>
+						result.failureMessage.includes(
+							'Proxy service exited unexpectedly (code 7)',
+						) &&
+						result.failureMessage.includes('managed service crash output'),
+				),
+			);
+			a.ok(
+				crashed?.tests[0]?.tests[1]?.results.some(
+					result => result.failureMessage === 'managed descendant failed',
 				),
 			);
 		} finally {

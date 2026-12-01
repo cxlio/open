@@ -5,7 +5,7 @@ import browserRunner, {
 	ProxyManager,
 	startCoverage,
 } from './runner-puppeteer.js';
-import type { CDPSession } from 'puppeteer';
+import type { CDPSession, ConnectionTransport } from 'puppeteer';
 import * as puppeteer from 'puppeteer';
 import { type Coverage, type Report, generateReport } from './report.js';
 import { processBenchmarks } from './benchmark.js';
@@ -20,6 +20,7 @@ import { execFile } from 'child_process';
 import { createServer } from 'http';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 function assertPortAvailable(port: number) {
 	const server = createServer();
@@ -780,23 +781,66 @@ export default spec('failure fixture', s => {
 
 	s.test('browser-runner', it => {
 		it.should('time out delayed coverage startup', async a => {
-			let browser: puppeteer.Browser | undefined;
+			const setupDeadline = AbortSignal.timeout(2000);
+			const browser = await puppeteer.launch({
+				headless: 'shell',
+				args: ['--no-sandbox'],
+				timeout: 2000,
+				protocolTimeout: 2000,
+				signal: AbortSignal.timeout(4500),
+			});
+			let socket: WebSocket | undefined;
+			let connection: puppeteer.Browser | undefined;
+			const delayedCommand = new AbortController();
+			let profilerEnableHeld = false;
 			try {
-				browser = await puppeteer.launch({
-					headless: 'shell',
-					args: ['--no-sandbox'],
-					protocolTimeout: 250,
+				setupDeadline.throwIfAborted();
+				const ws = (socket = new WebSocket(browser.wsEndpoint()));
+				const closeDuringSetup = () => ws.close();
+				setupDeadline.addEventListener('abort', closeDuringSetup, {
+					once: true,
 				});
-				const page = await browser.newPage();
-				const session = await page.createCDPSession();
-				void session.send(
-					'Runtime.evaluate',
-					{
-						expression:
-							'for (let i = 0; i < 750_000_000; i++) Math.random()',
+				await new Promise<void>((resolve, reject) => {
+					setupDeadline.addEventListener(
+						'abort',
+						() => reject(setupDeadline.reason),
+						{ once: true },
+					);
+					ws.addEventListener('open', () => resolve(), { once: true });
+					ws.addEventListener(
+						'error',
+						event =>
+							reject(new Error('CDP WebSocket failed to open', { cause: event })),
+						{ once: true },
+					);
+				});
+				const transport: ConnectionTransport = {
+					send(message) {
+						const { method } = JSON.parse(message) as { method: string };
+						if (method === 'Profiler.enable') {
+							profilerEnableHeld = true;
+							void delay(3000, undefined, { signal: delayedCommand.signal })
+								.then(() => {
+									profilerEnableHeld = false;
+									ws.send(message);
+								})
+								.catch(() => ws.close());
+						} else ws.send(message);
 					},
-					{ timeout: 0 },
-				).catch(() => undefined);
+					close: () => ws.close(),
+				};
+				ws.addEventListener('message', ({ data }) => {
+					if (typeof data === 'string') transport.onmessage?.(data);
+				});
+				ws.addEventListener('close', () => transport.onclose?.(), { once: true });
+				connection = await puppeteer.connect({
+					transport,
+					protocolTimeout: 4000,
+				});
+				const page = await connection.newPage();
+				const session = await page.createCDPSession();
+				setupDeadline.throwIfAborted();
+				setupDeadline.removeEventListener('abort', closeDuringSetup);
 				let error: unknown;
 				try {
 					await startCoverage(session);
@@ -804,26 +848,35 @@ export default spec('failure fixture', s => {
 					error = cause;
 				}
 				a.ok(
-					error instanceof Error &&
+					error instanceof puppeteer.ProtocolError &&
 						error.message.includes('Profiler.enable timed out'),
+					`Expected Profiler.enable to time out, got ${String(error)}`,
+				);
+				a.ok(
+					profilerEnableHeld,
+					'Profiler.enable must time out before it is forwarded',
 				);
 			} finally {
-				await browser?.close();
+				delayedCommand.abort();
+				try {
+					if (connection) await connection.disconnect();
+					else socket?.close();
+				} finally {
+					await browser.close();
+				}
 			}
 		});
 
 		it.should('handle coverage startup failure', async a => {
-			const calls: string[] = [];
+			const calls: [string, number | undefined][] = [];
 			const failure = new Error('startup failed');
-			let timeout: number | undefined;
 			const session = {
 				send(
 					method: string,
 					_params?: unknown,
 					options?: { timeout: number },
 				) {
-					calls.push(method);
-					timeout = options?.timeout ?? timeout;
+					calls.push([method, options?.timeout]);
 					return method === 'Profiler.startPreciseCoverage'
 						? Promise.reject(failure)
 						: Promise.resolve({});
@@ -836,11 +889,10 @@ export default spec('failure fixture', s => {
 				error = cause;
 			}
 			a.equal(error, failure);
-			a.equal(timeout, 2000);
 			a.equalValues(calls, [
-				'Profiler.enable',
-				'Profiler.startPreciseCoverage',
-				'Profiler.disable',
+				['Profiler.enable', 2000],
+				['Profiler.startPreciseCoverage', 2000],
+				['Profiler.disable', undefined],
 			]);
 		});
 

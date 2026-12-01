@@ -142,6 +142,10 @@ export default spec('program', s => {
 			} as const;
 			const result = parseArgv(parameters, ['--grep=multiple short']);
 			a.equal(result.grep, 'multiple short');
+
+			const separatorValue = parseArgv(parameters, ['--grep=--', 'a']);
+			a.equal(separatorValue.grep, '--');
+			a.equalValues(separatorValue.$, ['a']);
 		});
 
 		a.test('supports short values and rest args', a => {
@@ -153,6 +157,22 @@ export default spec('program', s => {
 			a.equal(result.help, true);
 			a.equal(result.grep, 'multiple short');
 			a.equal(result.$[0], 'a');
+		});
+
+		a.test('keeps tokens after the first -- verbatim', a => {
+			const parameters = {
+				grep: { short: 'g', type: 'string', help: 'grep' },
+			} as const;
+			const suffix = ['--grep=literal', '-xyz', '--', '', '"quoted value"'];
+			const result = parseArgv(parameters, [
+				'-g',
+				'smoke',
+				'before',
+				'--',
+				...suffix,
+			]);
+			a.equal(result.grep, 'smoke');
+			a.equalValues(result.$, ['before', ...suffix]);
 		});
 	});
 
@@ -195,6 +215,19 @@ export default spec('program', s => {
 		const next = parseArgvHelp(parameters, ['--grep', 'smoke']);
 		a.equal(next.handled, false);
 		a.equal(next.args.grep, 'smoke');
+
+		a.test('does not handle help flags after --', a => {
+			for (const flag of ['--help', '-h']) {
+				const output: string[] = [];
+				const result = parseArgvHelp(parameters, ['--', flag], {
+					output: text => output.push(text),
+				});
+				a.equal(result.handled, false);
+				a.equal(result.args.help, undefined);
+				a.equalValues(result.args.$, [flag]);
+				a.equalValues(output, []);
+			}
+		});
 	});
 
 	s.test('sh rejects spawn errors', async a => {

@@ -31,13 +31,16 @@ export function enforceCoverageGate(
 
 	const failures: string[] = [];
 	if (gate.blocks !== undefined) {
-		if (coverage.blockCoveragePct < gate.blocks)
+		const actual = coverage.blockCoveragePct;
+		const gap = actual - gate.blocks;
+		const maxGap = 1;
+		if (actual < gate.blocks)
 			failures.push(
-				`blocks ${formatCoverage(coverage.blockCoveragePct)} < ${formatCoverage(gate.blocks)}`,
+				`blocks ${formatCoverage(actual)} < ${formatCoverage(gate.blocks)}`,
 			);
-		else if (coverage.blockCoveragePct - gate.blocks > 1)
+		else if (gap > maxGap)
 			failures.push(
-				`blocks gate ${formatCoverage(gate.blocks)} is more than 1% below actual ${formatCoverage(coverage.blockCoveragePct)}`,
+				`blocks gate ${gate.blocks}% is ${gap} percentage points below actual ${actual}% (maximum gap: ${maxGap} percentage point)`,
 			);
 	}
 

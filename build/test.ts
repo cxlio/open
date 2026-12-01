@@ -2039,11 +2039,18 @@ void unused;
 			a.ok(true);
 		});
 
-		it.should('fail when gate is over one point below coverage', a => {
-			a.throws(() => enforceCoverageGate(coverage, { blocks: 73.99 }), {
-				message:
-					'Coverage gate failed: blocks gate 73.99% is more than 1% below actual 75.00%',
-			});
+		it.should('explain a gap just over one point', a => {
+			a.throws(
+				() =>
+					enforceCoverageGate(
+						{ ...coverage, blockCoveragePct: 75.0009765625 },
+						{ blocks: 74 },
+					),
+				{
+					message:
+						'Coverage gate failed: blocks gate 74% is 1.0009765625 percentage points below actual 75.0009765625% (maximum gap: 1 percentage point)',
+				},
+			);
 		});
 
 		it.should('fail configured block threshold', a => {

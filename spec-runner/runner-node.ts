@@ -76,6 +76,12 @@ export default async function runNode(app: SpecRunner) {
 		);
 		const ignoreOutput = () => true;
 		globalThis.__cxlRunner = command => {
+			if (command.type === 'concurrency')
+				return {
+					success: true,
+					failureMessage: 'Concurrency',
+					concurrency: 6,
+				};
 			if (command.type === 'proxy' || command.type === 'proxyService')
 				return proxies.register(command);
 			if (command.type === 'proxyRelease')

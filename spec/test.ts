@@ -148,6 +148,8 @@ const suite = spec('spec', s => {
 		const commands: RunnerCommand[] = [];
 		const previousRunner = globalThis.__cxlRunner;
 		globalThis.__cxlRunner = async command => {
+			if (command.type === 'concurrency')
+				return { success: false, failureMessage: 'No concurrency limit' };
 			commands.push(command);
 			return { success: true, failureMessage: 'Proxy' };
 		};

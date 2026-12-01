@@ -144,6 +144,31 @@ interface TestConfig {
 	name: string;
 }
 
+class RunSlots {
+	private readonly waiting = new Map<number, () => void>();
+	private next = 0;
+
+	constructor(private free: number) {}
+
+	acquire() {
+		if (this.free > 0) {
+			this.free--;
+			return;
+		}
+		return new Promise<void>(resolve => {
+			this.waiting.set(this.next + this.waiting.size, resolve);
+		});
+	}
+
+	release() {
+		const resume = this.waiting.get(this.next);
+		if (resume) {
+			this.waiting.delete(this.next++);
+			resume();
+		} else this.free++;
+	}
+}
+
 let lastTestId = 1;
 let testQueue: Promise<unknown> = Promise.resolve();
 let actionId = 0;
@@ -1117,46 +1142,24 @@ export class Test<T extends TestApiBase<T> = TestApi> {
 	}
 
 	async run(grep?: RegExp, targetPath?: string): Promise<Result[]> {
-		const start = performance.now();
-		let syncCompleteNeeded = true;
-		this.completed = false;
-		this.promise = undefined;
-		this.skipped = this.shouldSkip(grep, targetPath);
-		if (this.skipped) return this.results;
-		const testApi = new this.TestApiFn(this);
-
-		try {
-			const result = this.testFn(testApi);
-			const promise = result ? this.doTimeout(result) : this.promise;
-
-			if (!promise) await this.emit('syncComplete');
-			else await promise;
-			syncCompleteNeeded = false;
-			const children = this.only.length ? this.only : this.tests;
-			await Promise.all(children.map(test => test.run(grep, targetPath)));
-			if (this.only.length) throw new Error('"only" was used');
-
-			if (
-				!!grep &&
-				!matchesGrep(grep, this.path()) &&
-				this.results.length === 0 &&
-				this.only.every(test => test.skipped) &&
-				this.tests.every(test => test.skipped)
-			)
-				this.skipped = true;
-		} catch (e) {
-			this.pushError(typeof e === 'object' && e !== null ? e : String(e));
-			console.error(String(e));
-		} finally {
-			if (syncCompleteNeeded) await this.emitResult('syncComplete');
-			this.domContainer?.parentNode?.removeChild(this.domContainer);
-			this.domContainer = undefined;
-			await this.emitResult('afterAll');
-			this.runTime = performance.now() - start;
+		let slots: RunSlots | undefined;
+		if (typeof __cxlRunner !== 'undefined') {
+			try {
+				const { success, concurrency } = await __cxlRunner({
+					type: 'concurrency',
+				});
+				if (
+					success &&
+					concurrency !== undefined &&
+					Number.isSafeInteger(concurrency) &&
+					concurrency > 0
+				)
+					slots = new RunSlots(concurrency);
+			} catch {
+				// Older bridges can reject unsupported commands.
+			}
 		}
-
-		this.events.complete();
-		return this.results;
+		return this.runTest(grep, targetPath, slots);
 	}
 
 	toJSON(): JsonResult {
@@ -1172,15 +1175,93 @@ export class Test<T extends TestApiBase<T> = TestApi> {
 		};
 	}
 
-	protected async emit(type: EventType) {
+	protected async emit(type: EventType, waitForCleanup = false) {
 		const ev: TestEvent = { type, promises: [] };
-		this.events.next(ev);
-		await Promise.all(ev.promises);
+		try {
+			this.events.next(ev);
+			await Promise.all(ev.promises);
+		} catch (error) {
+			if (waitForCleanup) await Promise.allSettled(ev.promises);
+			throw error;
+		}
 	}
 
-	private async emitResult(type: EventType) {
+	private async runTest(
+		grep: RegExp | undefined,
+		targetPath: string | undefined,
+		slots: RunSlots | undefined,
+	): Promise<Result[]> {
+		this.completed = false;
+		this.promise = undefined;
+		this.skipped = this.shouldSkip(grep, targetPath);
+		if (this.skipped) return this.results;
+		const queued = slots?.acquire();
+		if (queued) await queued;
+		const start = performance.now();
+		let syncCompleteNeeded = true;
+
 		try {
-			await this.emit(type);
+			const result = this.testFn(new this.TestApiFn(this));
+			const promise = result ? this.doTimeout(result) : this.promise;
+
+			if (!promise) await this.emit('syncComplete');
+			else await promise;
+			syncCompleteNeeded = false;
+			const children = this.only.length ? this.only : this.tests;
+			const running = children.map(test =>
+				test.runTest(grep, targetPath, slots),
+			);
+			if (slots && running.length) await this.waitForChildren(running, slots);
+			else await Promise.all(running);
+			if (this.only.length) throw new Error('"only" was used');
+
+			if (
+				!!grep &&
+				!matchesGrep(grep, this.path()) &&
+				this.results.length === 0 &&
+				this.only.every(test => test.skipped) &&
+				this.tests.every(test => test.skipped)
+			)
+				this.skipped = true;
+		} catch (e) {
+			this.pushError(typeof e === 'object' && e !== null ? e : String(e));
+			console.error(String(e));
+		} finally {
+			try {
+				if (syncCompleteNeeded) await this.emitResult('syncComplete');
+				this.domContainer?.parentNode?.removeChild(this.domContainer);
+				this.domContainer = undefined;
+				await this.emitResult('afterAll', !!slots);
+				this.runTime = performance.now() - start;
+			} finally {
+				slots?.release();
+			}
+		}
+
+		this.events.complete();
+		return this.results;
+	}
+
+	private async waitForChildren(
+		children: Promise<Result[]>[],
+		slots: RunSlots,
+	) {
+		// Waiting for children is not active work. Reacquire before cleanup.
+		slots.release();
+		try {
+			await Promise.all(children);
+		} catch (error) {
+			await Promise.allSettled(children);
+			throw error;
+		} finally {
+			const queued = slots.acquire();
+			if (queued) await queued;
+		}
+	}
+
+	private async emitResult(type: EventType, waitForCleanup?: boolean) {
+		try {
+			await this.emit(type, waitForCleanup);
 		} catch (e) {
 			this.pushError(typeof e === 'object' && e !== null ? e : String(e));
 			console.error(String(e));

@@ -7,7 +7,7 @@ import browserRunner, {
 } from './runner-puppeteer.js';
 import type { CDPSession } from 'puppeteer';
 import * as puppeteer from 'puppeteer';
-import { type Coverage, generateReport } from './report.js';
+import { type Coverage, type Report, generateReport } from './report.js';
 import { processBenchmarks } from './benchmark.js';
 import { run } from './runner.js';
 import {
@@ -279,6 +279,123 @@ export default spec('console fixture', s => s.test('passes', a => a.ok(true)));`
 			const verbose = await runFailingCli([...args, '--verbose']);
 			a.equal(verbose.stdout.includes('node console output'), true);
 			a.equal(verbose.stderr.includes('node child stderr'), true);
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	s.test('node concurrency bounds nested test branches', async a => {
+		const dir = await mkdtemp(join(tmpdir(), 'cxl-spec-runner-'));
+		try {
+			const fixturePath = join(dir, 'test.mjs');
+			const reportPath = join(dir, 'report.json');
+			const specUrl = import.meta.resolve('@cxl/spec');
+			await writeFile(
+				join(dir, 'leaf.mjs'),
+				`export let active = 0, peak = 0;
+export async function leaf(a) {
+	peak = Math.max(peak, ++active);
+	a.afterAll(async () => {
+		await new Promise(resolve => setImmediate(resolve));
+		active--;
+	});
+	await new Promise(resolve => setImmediate(resolve));
+	a.ok(true);
+}`,
+			);
+			await writeFile(
+				fixturePath,
+				`import { spec } from ${JSON.stringify(specUrl)};
+import { active, peak, leaf } from './leaf.mjs';
+function register(s, depth) {
+	if (depth === 0) {
+		for (let i = 0; i < 12; i++) s.test(String(i), leaf);
+		return;
+	}
+	s.test('quick', a => a.ok(true));
+	s.test('group', s => register(s, depth - 1));
+}
+export default spec('concurrency fixture', s => {
+	s.afterAll(() => {
+		s.equal(active, 0, 'all cleanup completed');
+		s.equal(peak, 6, 'peak test concurrency');
+	});
+	register(s, 4);
+});`,
+			);
+			const { stdout, stderr } = await runFailingCli([
+				fixturePath,
+				'--node',
+				'--reportPath',
+				reportPath,
+				'--documentPath',
+				join(dir, 'report.html'),
+			]);
+			const report: Report = JSON.parse(await readFile(reportPath, 'utf8'));
+			a.equal(report.success, true, stdout + stderr);
+			a.equal(report.summary.testTotal, 21);
+			let group = report.testReport;
+			for (let depth = 0; depth < 4; depth++) {
+				a.equalValues(
+					group.tests.map(test => test.name),
+					['quick', 'group'],
+				);
+				group = group.tests[1] ?? group;
+			}
+			a.equalValues(
+				group.tests.map(test => test.name),
+				Array.from({ length: 12 }, (_, i) => String(i)),
+			);
+			a.ok(
+				report.coverage?.some(
+					file => file.url === 'leaf.mjs' && file.blockCovered > 0,
+				),
+			);
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	s.test('node concurrency waits for cleanup after a hook rejects', async a => {
+		const dir = await mkdtemp(join(tmpdir(), 'cxl-spec-runner-'));
+		try {
+			const fixturePath = join(dir, 'test.mjs');
+			const reportPath = join(dir, 'report.json');
+			const specUrl = import.meta.resolve('@cxl/spec');
+			await writeFile(
+				fixturePath,
+				`import { spec } from ${JSON.stringify(specUrl)};
+let active = 0;
+export default spec('cleanup fixture', s => {
+	for (let i = 0; i < 6; i++) s.test('cleanup ' + i, a => {
+		active++;
+		a.afterAll(async () => { throw new Error('cleanup hook failed'); });
+		a.afterAll(async () => {
+			await new Promise(resolve => setImmediate(resolve));
+			active--;
+		});
+		a.ok(true);
+	});
+	s.test('queued', a => a.ok(active < 6, 'a cleanup must finish before reusing its slot'));
+	s.afterAll(() => s.equal(active, 0, 'all started cleanup completed'));
+});`,
+			);
+			const { stdout, stderr } = await runFailingCli([
+				fixturePath,
+				'--node',
+				'--ignoreCoverage',
+				'--reportPath',
+				reportPath,
+				'--documentPath',
+				join(dir, 'report.html'),
+			]);
+			const report: Report = JSON.parse(await readFile(reportPath, 'utf8'));
+			a.equal(report.summary.testTotal, 8);
+			a.equal(report.summary.failureCount, 6, stdout + stderr);
+			for (const test of report.testReport.tests.slice(0, 6))
+				a.ok(
+					test.results.some(r => r.failureMessage === 'cleanup hook failed'),
+				);
 		} finally {
 			await rm(dir, { recursive: true, force: true });
 		}

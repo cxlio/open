@@ -77,6 +77,7 @@ interface ProxyRegistration {
 	args?: readonly string[];
 	stdout: string;
 	stderr: string;
+	stdioClosed?: boolean;
 	stopping: boolean;
 	failureReason?: string;
 }
@@ -89,20 +90,24 @@ function appendProxyOutput(output: string, data: Buffer) {
 	return `${output}${data.toString()}`.slice(-proxyOutputLimit);
 }
 
-function waitForExit(child: ChildProcess, timeout: number) {
-	if (child.exitCode !== null || child.signalCode !== null)
-		return Promise.resolve(true);
+function waitForChildEvent(child: ChildProcess, event: 'exit' | 'close') {
 	return new Promise<boolean>(resolve => {
-		const onExit = () => {
+		const onEvent = () => {
 			clearTimeout(timeoutId);
 			resolve(true);
 		};
 		const timeoutId = setTimeout(() => {
-			child.off('exit', onExit);
+			child.off(event, onEvent);
 			resolve(false);
-		}, timeout);
-		child.once('exit', onExit);
+		}, proxyShutdownTimeout);
+		child.once(event, onEvent);
 	});
+}
+
+function waitForExit(child: ChildProcess) {
+	return child.exitCode !== null || child.signalCode !== null
+		? Promise.resolve(true)
+		: waitForChildEvent(child, 'exit');
 }
 
 function proxyFailure(registration: ProxyRegistration, reason: string) {
@@ -189,12 +194,21 @@ export class ProxyManager {
 				),
 			};
 		}
-		return failureReason
-			? {
-					success: false,
-					failureMessage: proxyFailure(registration, failureReason),
-				}
-			: { success: true, failureMessage: 'Proxy' };
+		if (!failureReason) return { success: true, failureMessage: 'Proxy' };
+
+		const child = registration.child;
+		if (
+			child &&
+			!registration.stdioClosed &&
+			!(await waitForChildEvent(child, 'close'))
+		) {
+			child.stdout?.destroy();
+			child.stderr?.destroy();
+		}
+		return {
+			success: false,
+			failureMessage: proxyFailure(registration, failureReason),
+		};
 	}
 
 	find(pathname: string): [string, string] | undefined {
@@ -237,6 +251,9 @@ export class ProxyManager {
 		child.stderr.on('data', (data: Buffer) => {
 			registration.stderr = appendProxyOutput(registration.stderr, data);
 		});
+		child.once('close', () => {
+			registration.stdioClosed = true;
+		});
 		child.on('exit', (code, signal) => {
 			if (!registration.stopping)
 				registration.failureReason = `Proxy service exited unexpectedly (${signal ? `signal ${signal}` : `code ${code}`}).`;
@@ -275,9 +292,9 @@ export class ProxyManager {
 			return;
 		registration.stopping = true;
 		child.kill('SIGTERM');
-		if (await waitForExit(child, proxyShutdownTimeout)) return;
+		if (await waitForExit(child)) return;
 		child.kill('SIGKILL');
-		if (!(await waitForExit(child, proxyShutdownTimeout)))
+		if (!(await waitForExit(child)))
 			throw new Error(`Process ${child.pid} did not exit.`);
 	}
 }

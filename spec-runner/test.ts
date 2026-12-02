@@ -16,11 +16,40 @@ import {
 } from './specification.js';
 import { mkdtemp, readFile, rm, writeFile } from 'fs/promises';
 import { existsSync } from 'fs';
-import { execFile } from 'child_process';
+import { execFile, type ChildProcess } from 'child_process';
+import { channel } from 'node:diagnostics_channel';
+import { once } from 'node:events';
+import { setImmediate as nextTurn, setTimeout as delay } from 'node:timers/promises';
 import { createServer } from 'http';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { setTimeout as delay } from 'node:timers/promises';
+
+function registerCrashingService(manager: ProxyManager, args: string[]) {
+	const spawned = channel('child_process');
+	let child: ChildProcess | undefined;
+	const capture = (event: unknown) => {
+		child = (event as { process: ChildProcess }).process;
+	};
+	spawned.subscribe(capture);
+	try {
+		const registration = manager.register({
+			type: 'proxyService',
+			route: '/api',
+			server: {
+				target: 'http://127.0.0.1:8123',
+				command: process.execPath,
+				args,
+			},
+			ownerId: 1,
+			registrationId: 1,
+		});
+		if (!child?.stdout || !child.stderr)
+			throw new Error('Expected piped stdio for managed service');
+		return { registration, child, stdout: child.stdout, stderr: child.stderr };
+	} finally {
+		spawned.unsubscribe(capture);
+	}
+}
 
 function assertPortAvailable(port: number) {
 	const server = createServer();
@@ -923,6 +952,66 @@ export default spec('failure fixture', s => {
 	});
 
 	s.test('proxy manager', it => {
+		for (const keepStderrOpen of [false, true])
+			it.should(
+				keepStderrOpen
+					? 'bound crash report cleanup when a pipe stays open'
+					: 'include output delivered between child exit and close',
+				async a => {
+					const manager = new ProxyManager(() => undefined);
+					const args = [
+						'--eval',
+						'process.stdout.write("last stdout"); process.stderr.write("last stderr"); process.exitCode = 7;',
+					];
+					const { registration, child, stdout, stderr } =
+						registerCrashingService(manager, args);
+					const hold = () => undefined;
+					stderr.on('readable', hold);
+					if (!keepStderrOpen) stdout.on('readable', hold);
+					const watchdog = AbortSignal.timeout(2500);
+					const unblock = () => stderr.destroy();
+					watchdog.addEventListener('abort', unblock, { once: true });
+					try {
+						await Promise.all([
+							registration,
+							once(child, 'exit', { signal: watchdog }),
+							...(keepStderrOpen
+								? [once(stdout, 'end', { signal: watchdog })]
+								: []),
+						]);
+						const releasing = manager.release(1);
+						a.equal(manager.find('/api'), undefined);
+						if (!keepStderrOpen) {
+							await nextTurn();
+							stdout.off('readable', hold).resume();
+							stderr.off('readable', hold).resume();
+						}
+						const result = await releasing;
+						a.equal(watchdog.aborted, false);
+						a.equal(result.success, false);
+						a.ok(
+							result.failureMessage.includes(
+								'Proxy service exited unexpectedly (code 7)',
+							),
+							result.failureMessage,
+						);
+						a.ok(
+							result.failureMessage.includes(
+								`command: ${JSON.stringify([process.execPath, ...args])}`,
+							),
+						);
+						a.ok(result.failureMessage.includes('stdout:\nlast stdout'));
+						if (keepStderrOpen) a.equal(stderr.destroyed, true);
+						else a.ok(result.failureMessage.includes('stderr:\nlast stderr'));
+					} finally {
+						watchdog.removeEventListener('abort', unblock);
+						stdout.off('readable', hold).destroy();
+						stderr.off('readable', hold).destroy();
+						await manager.close();
+					}
+				},
+			);
+
 		it.should('register and release routes', async a => {
 			const manager = new ProxyManager(() => undefined);
 			const result = await manager.register({

@@ -29,6 +29,19 @@ scope.addEventListener('activate', event => {
 	(event as ExtendableEvent).waitUntil(scope.clients.claim());
 });
 
+function readVersion() {
+	return new URL(location.href).searchParams.get('version');
+}
+
+function firstValue() {
+	return value;
+}
+
+function secondValue() {
+	return value + 1;
+}
+
+const version = readVersion();
 scope.addEventListener('message', event => {
-	event.ports[0]?.postMessage(value);
+	event.ports[0]?.postMessage(version === '1' ? firstValue() : secondValue());
 });

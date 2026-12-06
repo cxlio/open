@@ -10,6 +10,7 @@
 		"importmap.ts",
 		"grep.ts",
 		"benchmark.ts",
+		"coverage.ts",
 		"report.ts",
 		"specification.ts",
 		"specification-file.ts",

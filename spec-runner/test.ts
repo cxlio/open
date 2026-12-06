@@ -8,6 +8,7 @@ import browserRunner, {
 import type { CDPSession, ConnectionTransport } from 'puppeteer';
 import * as puppeteer from 'puppeteer';
 import { type Coverage, type Report, generateReport } from './report.js';
+import { mergeScriptFunctions } from './coverage.js';
 import { processBenchmarks } from './benchmark.js';
 import { run } from './runner.js';
 import {
@@ -200,7 +201,7 @@ function expectedCoverage(files: string[]) {
 }
 
 export default spec('tester', s => {
-	s.test('service worker module import', async a => {
+	s.test('service worker module import and replacement', async a => {
 		const files = ['service-worker.js', 'service-worker-dependency.js'];
 		const expectedCoverageFiles = await expectedCoverage(files);
 		const report = await browserRunner({
@@ -218,8 +219,24 @@ export default spec('tester', s => {
 		});
 		a.ok(report.success);
 		a.equal(report.summary.coverage?.fileTotal, 2);
-		for (const coverage of report.coverage ?? [])
-			a.ok(coverage.blockCovered > 0, coverage.url);
+		const worker = report.coverage?.find(file =>
+			file.url.endsWith('/service-worker.js'),
+		);
+		const dependency = report.coverage?.find(file =>
+			file.url.endsWith('/service-worker-dependency.js'),
+		);
+		a.equal(dependency?.functions[0]?.ranges[0]?.count, 2);
+		for (const [name, count] of [
+			['readVersion', 2],
+			['firstValue', 1],
+			['secondValue', 1],
+		] as const)
+			a.equal(
+				worker?.functions.find(fn => fn.functionName === name)
+					?.ranges[0]?.count,
+				count,
+				name,
+			);
 	});
 
 	s.test('shared worker dynamic import', async a => {
@@ -1179,6 +1196,74 @@ export default spec('managed proxy fixture', async s => {
 	});
 
 	s.test('coverage', it => {
+		const range = (startOffset: number, endOffset: number, count: number) => ({
+			startOffset,
+			endOffset,
+			count,
+		});
+
+		it.should('merge intersecting worker blocks and preserve nested counts', a => {
+			const worker = {
+				functionName: 'worker',
+				isBlockCoverage: true,
+				ranges: [range(0, 10, 1), range(2, 7, 0)],
+			};
+			const first = { functions: [worker] };
+			const second = {
+				functions: [
+					{
+						...worker,
+						ranges: [
+							range(0, 10, 1),
+							range(5, 9, 0),
+							range(6, 8, 1),
+						],
+					},
+				],
+			};
+			const expected = [
+				{
+					...worker,
+					ranges: [
+						range(0, 10, 2),
+						range(2, 7, 1),
+						range(5, 7, 0),
+						range(6, 7, 1),
+						range(7, 9, 1),
+						range(7, 8, 2),
+					],
+				},
+			];
+			for (const records of [[first, second], [second, first]])
+				a.equal(
+					JSON.stringify(mergeScriptFunctions(records)),
+					JSON.stringify(expected),
+				);
+			a.equal(worker.ranges[0]?.count, 1);
+		});
+
+		it.should('prefer detailed blocks to a function-only record', a => {
+			const worker = {
+				functionName: 'worker',
+				isBlockCoverage: true,
+				ranges: [range(0, 10, 1), range(2, 7, 0)],
+			};
+			const cold = {
+				...worker,
+				isBlockCoverage: false,
+				ranges: [range(0, 10, 0)],
+			};
+			a.equal(
+				JSON.stringify(
+					mergeScriptFunctions([
+						{ functions: [cold] },
+						{ functions: [worker] },
+					]),
+				),
+				JSON.stringify([worker]),
+			);
+		});
+
 		const coverage: Coverage = [
 			{
 				url: 'index.js',

@@ -1,39 +1,46 @@
 import { spec } from '@cxl/spec';
 
 export default spec('service worker fixture', s => {
-	s.test('module import', async a => {
-		const registration = await navigator.serviceWorker.register(
-			'./service-worker.js',
-			{ type: 'module' },
-		);
+	s.test('module import and replacement', async a => {
+		let registration: ServiceWorkerRegistration | undefined;
 		try {
-			const installing = registration.installing;
-			if (installing && installing.state !== 'activated')
-				await new Promise<void>((resolve, reject) => {
-					installing.addEventListener('statechange', () => {
-						if (installing.state === 'activated') resolve();
-						else if (installing.state === 'redundant')
-							reject(new Error('Service worker became redundant.'));
-					});
-				});
-			const value = await new Promise<unknown>((resolve, reject) => {
-				const channel = new MessageChannel();
-				channel.port1.addEventListener(
-					'message',
-					event => resolve(event.data),
-					{ once: true },
+			for (const version of [1, 2]) {
+				registration = await navigator.serviceWorker.register(
+					`./service-worker.js?version=${version}`,
+					{ type: 'module' },
 				);
-				channel.port1.start();
 				const worker =
-					registration.active ??
+					registration.installing ??
 					registration.waiting ??
-					registration.installing;
-				if (worker) worker.postMessage(undefined, [channel.port2]);
-				else reject(new Error('Service worker is not running.'));
-			});
-			a.equal(value, 42);
+					registration.active;
+				if (!worker) {
+					a.ok(worker, 'Service worker is not running.');
+					break;
+				}
+				if (worker.state !== 'activated')
+					await new Promise<void>((resolve, reject) => {
+						worker.addEventListener('statechange', () => {
+							if (worker.state === 'activated') resolve();
+							else if (worker.state === 'redundant')
+								reject(
+									new Error(
+										'Service worker became redundant.',
+									),
+								);
+						});
+					});
+				const value = await new Promise<unknown>(resolve => {
+					const channel = new MessageChannel();
+					channel.port1.onmessage = event => {
+						channel.port1.close();
+						resolve(event.data);
+					};
+					worker.postMessage(undefined, [channel.port2]);
+				});
+				a.equal(value, 41 + version);
+			}
 		} finally {
-			await registration.unregister();
+			await registration?.unregister();
 		}
 	});
 });

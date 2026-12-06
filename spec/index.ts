@@ -1,5 +1,9 @@
 declare function __cxlRunner(msg: RunnerCommand): Promise<Result>;
 
+declare global {
+	var __cxlShadowActionTargets: Map<number, { readonly isConnected: boolean }> | undefined;
+}
+
 type EventType =
 	'afterAll' | 'afterEach' | 'beforeAll' | 'beforeEach' | 'syncComplete';
 type TestEvent = { type: EventType; promises: Promise<unknown>[] };
@@ -94,21 +98,23 @@ interface ProxyRegistrationCommand {
 	registrationId: number;
 }
 
+export type RunnerActionTarget = string | number;
+
 export type RunnerCommand =
 	| FigureData
 	| {
 			type: 'hover' | 'tap' | 'click';
-			element: string;
+			element: RunnerActionTarget;
 	  }
 	| {
 			type: 'type' | 'press' | 'keyDown' | 'keyUp';
 			value: string;
-			element: string;
+			element: RunnerActionTarget;
 	  }
 	| {
 			type: 'drag';
-			element: string;
-			target: string;
+			element: RunnerActionTarget;
+			target: RunnerActionTarget;
 	  }
 	| {
 			type: 'testElement';
@@ -207,11 +213,29 @@ let proxyRegistrationId = 0;
 
 function actionElement(
 	test: { readonly id: number; readonly dom: Element },
-	selector?: string | Element,
-) {
-	return selector instanceof Element
-		? `#${(selector.id ||= `dom${test.id}-${actionId++}`)}`
-		: `#${(test.dom.id ||= `dom${test.id}`)} ${selector ?? ''}`;
+	selector: string | Element | undefined,
+	shadowTargets: number[],
+): RunnerActionTarget {
+	if (!(selector instanceof Element))
+		return `#${(test.dom.id ||= `dom${test.id}`)} ${selector ?? ''}`;
+
+	if (!selector.isConnected)
+		throw new Error('Action element not found: element is disconnected.');
+
+	let root = selector.getRootNode();
+	if (root instanceof ShadowRoot) {
+		while (root instanceof ShadowRoot && root.mode === 'open')
+			root = root.host.getRootNode();
+		if (!(root instanceof ShadowRoot)) {
+			const targets = (globalThis.__cxlShadowActionTargets ??= new Map());
+			let token = actionId++;
+			while (targets.has(token)) token = actionId++;
+			targets.set(token, selector);
+			shadowTargets.push(token);
+			return token;
+		}
+	}
+	return `#${(selector.id ||= `dom${test.id}-${actionId++}`)}`;
 }
 
 const DEFAULT_BENCHMARK_OPTIONS = {
@@ -882,15 +906,23 @@ export abstract class TestApiBase<T extends TestApiBase<T>> {
 		};
 	};
 
-	action = (action: RunnerAction) => {
-		const element = actionElement(this, action.element);
-		if (action.type !== 'drag') return __cxlRunner({ ...action, element });
-
-		return __cxlRunner({
-			...action,
-			element,
-			target: actionElement(this, action.target),
-		});
+	action = async (action: RunnerAction) => {
+		const shadowTargets: number[] = [];
+		try {
+			const element = actionElement(this, action.element, shadowTargets);
+			const command =
+				action.type === 'drag'
+					? {
+							...action,
+							element,
+							target: actionElement(this, action.target, shadowTargets),
+						}
+					: { ...action, element };
+			return await __cxlRunner(command);
+		} finally {
+			for (const token of shadowTargets)
+				globalThis.__cxlShadowActionTargets?.delete(token);
+		}
 	};
 
 	proxy = (route: string, target: string | ProxyServerInit) => {

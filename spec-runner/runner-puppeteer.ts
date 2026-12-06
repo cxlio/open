@@ -22,6 +22,7 @@ import type { BenchmarkEnvironment } from './benchmark.js';
 
 import type {
 	FigureData,
+	RunnerActionTarget,
 	RunnerCommand,
 	Result,
 	JsonResult,
@@ -380,12 +381,23 @@ async function createPage(
 	const proxies = new ProxyManager(message => app.log(message));
 	const coverageCleanup: (() => Promise<void>)[] = [];
 	let page: Page;
-	const element = (selector: string) =>
-		page.$(selector).then(element => {
-			if (!element)
-				throw new Error(`Element for selector "${selector}" not found.`);
-			return element;
-		});
+	async function element(target: RunnerActionTarget) {
+		if (typeof target === 'string') {
+			const handle = await page.$(target);
+			if (!handle)
+				throw new Error(`Element for selector "${target}" not found.`);
+			return handle;
+		}
+		const handle = await page.evaluateHandle(token => {
+			const element = globalThis.__cxlShadowActionTargets?.get(token);
+			return element?.isConnected ? element : null;
+		}, target);
+		const actionElement = handle.asElement();
+		if (actionElement) return actionElement;
+		await handle.dispose();
+		throw new Error('Shadow action element not found.');
+	}
+
 	async function figure(cmd: FigureData) {
 		try {
 			return await handleFigureRequest(page, cmd, app);
@@ -397,55 +409,25 @@ async function createPage(
 		}
 	}
 
-	function cxlRunner(cmd: RunnerCommand): Promise<Result> | Result {
+	async function cxlRunner(cmd: RunnerCommand): Promise<Result> {
 		const type = cmd.type;
 		if (type === 'figure') {
 			return figure(cmd);
 		} else if (type === 'hover' || type === 'tap' || type === 'click') {
-			return element(cmd.element)
-				.then(el => {
-					return el[type]();
-				})
-				.then(() => {
-					return {
-						success: true,
-						failureMessage: 'Element',
-					};
-				});
+			await using el = await element(cmd.element);
+			await el[type]();
 		} else if (type === 'type' || type === 'press') {
-			return element(cmd.element)
-				.then(el => {
-					return type === 'type'
-						? el.type(cmd.value)
-						: press(el, cmd.value);
-				})
-				.then(() => {
-					return {
-						success: true,
-						failureMessage: 'Element',
-					};
-				});
+			await using el = await element(cmd.element);
+			if (type === 'type') await el.type(cmd.value);
+			else await press(el, cmd.value);
 		} else if (type === 'keyDown' || type === 'keyUp') {
-			return element(cmd.element)
-				.then(el => el.focus())
-				.then(() => keyboardEvent(page.keyboard, type, cmd.value))
-				.then(() => {
-					return {
-						success: true,
-						failureMessage: 'Element',
-					};
-				});
+			await using el = await element(cmd.element);
+			await el.focus();
+			await keyboardEvent(page.keyboard, type, cmd.value);
 		} else if (type === 'drag') {
-			return Promise.all([element(cmd.element), element(cmd.target)])
-				.then(([element, target]) => {
-					return target.drop(element);
-				})
-				.then(() => {
-					return {
-						success: true,
-						failureMessage: 'Element',
-					};
-				});
+			await using el = await element(cmd.element);
+			await using target = await element(cmd.target);
+			await target.drop(el);
 		} else if (type === 'testElement') {
 			return { success: true, failureMessage: 'testElement supported' };
 		} else if (type === 'proxy' || type === 'proxyService') {
@@ -458,12 +440,14 @@ async function createPage(
 				failureMessage: 'Concurrency',
 				concurrency,
 			};
+		} else {
+			return {
+				success: false,
+				failureMessage: `Feature not supported: ${type}`,
+			};
 		}
 
-		return {
-			success: false,
-			failureMessage: `Feature not supported: ${type}`,
-		};
+		return { success: true, failureMessage: 'Element' };
 	}
 
 	try {

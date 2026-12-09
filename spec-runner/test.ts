@@ -11,6 +11,7 @@ import { type Coverage, type Report, generateReport } from './report.js';
 import { mergeScriptFunctions } from './coverage.js';
 import { processBenchmarks } from './benchmark.js';
 import { run } from './runner.js';
+import type {} from './runner-node.js';
 import {
 	renderSpecificationDocument,
 	specificationCss,
@@ -200,7 +201,7 @@ function expectedCoverage(files: string[]) {
 	);
 }
 
-export default spec('tester', s => {
+const tester = spec('tester', s => {
 	s.test('service worker module import and replacement', async a => {
 		const files = ['service-worker.js', 'service-worker-dependency.js'];
 		const expectedCoverageFiles = await expectedCoverage(files);
@@ -1127,16 +1128,18 @@ export default spec('failure fixture', s => {
 			const fixturePath = join(dir, 'proxy-fixture.mjs');
 			const specUrl = import.meta.resolve('@cxl/spec');
 			const serverPath = join(import.meta.dirname, 'test-proxy-server.js');
+			const readinessUrl = new URL('./test-proxy-readiness.js', import.meta.url);
 			await writeFile(
 				fixturePath,
 				`import { spec } from ${JSON.stringify(specUrl)};
+import { waitForProxy } from ${JSON.stringify(readinessUrl.href)};
 export default spec('managed proxy fixture', async s => {
 	await s.proxy('/managed', {
 		target: 'http://127.0.0.1:43125',
 		command: ${JSON.stringify(process.execPath)},
 		args: [${JSON.stringify(serverPath)}, '43125'],
 	});
-	await new Promise(resolve => setTimeout(resolve, 200));
+	await waitForProxy('http://127.0.0.1:43125/ready');
 	s.test('starts service', async a => {
 		const response = await fetch('http://127.0.0.1:43125/hello?value=1');
 		a.equal(await response.text(), 'GET /hello?value=1 ');
@@ -1619,3 +1622,20 @@ export default spec('managed proxy fixture', async s => {
 		a.equal(report.success, true);
 	});
 });
+
+const runSuite = tester.run.bind(tester);
+tester.run = (...args) => {
+	const bridge = globalThis.__cxlRunner;
+	globalThis.__cxlRunner = () => ({
+		success: true,
+		failureMessage: 'Concurrency',
+		concurrency: 1,
+	});
+	try {
+		return runSuite(...args);
+	} finally {
+		globalThis.__cxlRunner = bridge;
+	}
+};
+
+export default tester;

@@ -1,4 +1,5 @@
 import { spec } from '@cxl/spec';
+import { waitForProxy } from './test-proxy-readiness.js';
 
 export default spec('managed proxy fixture', async s => {
 	await s.proxy('/managed', {
@@ -6,7 +7,7 @@ export default spec('managed proxy fixture', async s => {
 		command: 'node',
 		args: ['./test-proxy-server.js', '43123'],
 	});
-	await new Promise(resolve => setTimeout(resolve, 200));
+	await waitForProxy('/managed/ready');
 
 	s.test('forwards requests', async a => {
 		const response = await fetch('/managed/hello?value=1');

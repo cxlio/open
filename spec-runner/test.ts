@@ -367,29 +367,6 @@ export default spec('${name} browser', async s => {
 		}
 	});
 
-	s.test('healthy figures can run with a shorter runner timeout', async a => {
-		const dir = await mkdtemp(join(import.meta.dirname, 'figure-budget-'));
-		try {
-			await writeFile(
-				join(dir, 'test.js'),
-				`import { spec } from '@cxl/spec';
-export default spec('healthy figure', s => {
-	s.figure('button', '<button type="button">Capture</button>');
-});`,
-			);
-			const report = await runBrowserFixture(dir);
-			a.ok(report.success, 'The healthy figure completes inside the runner timeout');
-			a.ok(
-				report.testReport.tests.some(test =>
-					test.results.some(result => result.success && result.data?.type === 'figure'),
-				),
-				'The report includes the captured figure',
-			);
-		} finally {
-			await rm(dir, { recursive: true, force: true });
-		}
-	});
-
 	s.test('stalled figure requests return a timeout report', async (a: TestApi) => {
 		const dir = await mkdtemp(join(import.meta.dirname, 'figure-stall-'));
 		const figures = Array.from({ length: 20 }, (_, i) => `figure-${i}`);

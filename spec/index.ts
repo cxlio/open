@@ -101,7 +101,9 @@ interface ProxyRegistrationCommand {
 export type RunnerActionTarget = string | number;
 
 export type RunnerCommand =
-	| FigureData
+	| (FigureData & { scheduled?: true })
+	| { type: 'figurePrepare' }
+	| { type: 'figureCancel'; domId: string }
 	| {
 			type: 'hover' | 'tap' | 'click';
 			element: RunnerActionTarget;
@@ -142,6 +144,7 @@ export interface Result {
 	message?: string;
 	failureMessage: string;
 	concurrency?: number;
+	queueFigures?: boolean;
 	data?: FigureData | BenchmarkData;
 	stack?: string;
 }
@@ -201,6 +204,27 @@ class RunSlots {
 		}
 		this.head = this.tail;
 		this.free++;
+	}
+}
+
+interface FigureRun {
+	onCapture?: (capture: Promise<Result>, domId: string) => () => void;
+}
+
+const figureRuns = new WeakMap<object, FigureRun>();
+const figureSlotsKey = Symbol.for('@cxl/spec.figureSlots');
+const figureSlotsScope: typeof globalThis & {
+	[figureSlotsKey]?: RunSlots;
+} = globalThis;
+
+async function getRunnerConcurrency() {
+	if (typeof __cxlRunner !== 'undefined') {
+		try {
+			const response = await __cxlRunner({ type: 'concurrency' });
+			if (response.success) return response;
+		} catch {
+			// Older bridges can reject unsupported commands.
+		}
 	}
 }
 
@@ -768,8 +792,17 @@ export abstract class TestApiBase<T extends TestApiBase<T>> {
 	figure = (name: string, html: string, init?: (node: Node) => void) => {
 		if (typeof __cxlRunner !== 'undefined')
 			return new Promise<void>(resolve => {
-				this.test(name, async b => {
-					const a = b;
+				const figure: FigureRun = {};
+				const test = this.createTest(name, async a => {
+					const onCapture = figure.onCapture;
+					if (onCapture) {
+						const ready = await __cxlRunner({ type: 'figurePrepare' });
+						if (!ready.success || onCapture !== figure.onCapture) {
+							if (onCapture === figure.onCapture) a.$test.push(ready);
+							resolve();
+							return;
+						}
+					}
 					const domId = (a.dom.id = `dom${a.id}`);
 					const style = a.dom.style;
 					style.position = 'absolute';
@@ -785,11 +818,24 @@ export abstract class TestApiBase<T extends TestApiBase<T>> {
 						domId,
 						html,
 					};
-					const match = await __cxlRunner(data);
+					const capture = Promise.resolve(
+						__cxlRunner(onCapture ? { ...data, scheduled: true } : data),
+					);
+					const settled = onCapture?.(capture, domId);
+					let match: Result;
+					try {
+						match = await capture;
+					} finally {
+						settled?.();
+						if (onCapture !== figure.onCapture) resolve();
+					}
+					if (onCapture !== figure.onCapture) return;
 					a.$test.push(match);
 					await a.a11y();
 					resolve();
 				});
+				figureRuns.set(test, figure);
+				this.$test.addTest(test);
 			});
 		else {
 			console.warn('figure method not supported');
@@ -1217,23 +1263,19 @@ export class Test<T extends TestApiBase<T> = TestApi> {
 
 	async run(grep?: RegExp, targetPath?: string): Promise<Result[]> {
 		let slots: RunSlots | undefined;
+		let queueFigures = false;
 		if (typeof __cxlRunner !== 'undefined') {
-			try {
-				const { success, concurrency } = await __cxlRunner({
-					type: 'concurrency',
-				});
-				if (
-					success &&
-					concurrency !== undefined &&
-					Number.isSafeInteger(concurrency) &&
-					concurrency > 0
-				)
-					slots = new RunSlots(concurrency);
-			} catch {
-				// Older bridges can reject unsupported commands.
-			}
+			const runner = await getRunnerConcurrency();
+			const concurrency = runner?.concurrency;
+			queueFigures = runner?.queueFigures === true;
+			if (
+				concurrency !== undefined &&
+				Number.isSafeInteger(concurrency) &&
+				concurrency > 0
+			)
+				slots = new RunSlots(concurrency);
 		}
-		return this.runTest(grep, targetPath, slots);
+		return this.runTest(grep, targetPath, slots, queueFigures);
 	}
 
 	toJSON(): JsonResult {
@@ -1274,11 +1316,44 @@ export class Test<T extends TestApiBase<T> = TestApi> {
 		grep: RegExp | undefined,
 		targetPath: string | undefined,
 		slots: RunSlots | undefined,
+		queueFigures?: boolean,
 	): Promise<Result[]> {
 		this.completed = false;
 		this.promise = undefined;
 		this.skipped = this.shouldSkip(grep, targetPath);
 		if (this.skipped) return this.results;
+		queueFigures ??= (await getRunnerConcurrency())?.queueFigures === true;
+		const figure = queueFigures ? figureRuns.get(this) : undefined;
+		if (!figure)
+			return this.runScheduledTest(grep, targetPath, slots, queueFigures);
+		const figureSlots = (figureSlotsScope[figureSlotsKey] ??= new RunSlots(1));
+		const figureSlot = await figureSlots.acquire();
+		let pending: { capture: Promise<Result>; domId: string } | undefined;
+		figure.onCapture = (capture, domId) => {
+			pending = { capture, domId };
+			return () => {
+				pending = undefined;
+			};
+		};
+		try {
+			return await this.runScheduledTest(grep, targetPath, slots, queueFigures);
+		} finally {
+			figure.onCapture = undefined;
+			const release = () => figureSlot.release();
+			if (pending) {
+				const { capture, domId } = pending;
+				void capture.then(release, release);
+				void __cxlRunner({ type: 'figureCancel', domId }).catch(() => undefined);
+			} else release();
+		}
+	}
+
+	private async runScheduledTest(
+		grep: RegExp | undefined,
+		targetPath: string | undefined,
+		slots: RunSlots | undefined,
+		queueFigures: boolean,
+	): Promise<Result[]> {
 		const acquired = slots?.acquire();
 		let slot = acquired instanceof Promise ? await acquired : acquired;
 		const start = performance.now();
@@ -1295,7 +1370,7 @@ export class Test<T extends TestApiBase<T> = TestApi> {
 			if (children.length) {
 				const childSlots = slots?.forChildren(this);
 				const running = children.map(test =>
-					test.runTest(grep, targetPath, childSlots),
+					test.runTest(grep, targetPath, childSlots, queueFigures),
 				);
 				const yielded = childSlots === slots ? slot : undefined;
 				yielded?.release();

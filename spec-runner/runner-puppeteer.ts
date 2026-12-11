@@ -374,13 +374,23 @@ async function getBenchmarkEnvironment(
 	}
 }
 
+interface FigureDeadlines {
+	watchdog: number;
+	stalled: number;
+}
+
 async function createPage(
 	app: SpecRunner,
 	browser: Browser,
-	concurrency: number,
+	figureDeadlines: FigureDeadlines | undefined,
 ) {
 	const proxies = new ProxyManager(message => app.log(message));
 	const coverageCleanup: (() => Promise<void>)[] = [];
+	const figureCaptures = new Map<string, AbortController>();
+	let networkStalled = false;
+	let fontCutoffReached = false;
+	const networkDeadlineError = 'Figure network did not become idle before the runner deadline';
+	const fontDeadlineError = 'Figure fonts did not become ready before the runner deadline';
 	let page: Page;
 	async function element(target: RunnerActionTarget) {
 		if (typeof target === 'string') {
@@ -399,21 +409,111 @@ async function createPage(
 		throw new Error('Shadow action element not found.');
 	}
 
+	async function waitForFigureNetworkIdle(signal: AbortSignal) {
+		const idleTime = 120;
+		const defaultTimeout = 5000;
+		let timeout = defaultTimeout;
+		if (figureDeadlines) {
+			const now = performance.now();
+			const remaining = figureDeadlines.watchdog - now;
+			const waitBudget = networkStalled
+				? figureDeadlines.stalled - now
+				: remaining - Math.min(1000, remaining / 4);
+			timeout = Math.min(defaultTimeout, Math.floor(waitBudget));
+		}
+		if (timeout > 0) {
+			try {
+				signal.throwIfAborted();
+				await page.waitForNetworkIdle({ idleTime, timeout, signal });
+				return;
+			} catch (error) {
+				const timedOut = error instanceof puppeteer.TimeoutError;
+				if (!networkStalled && figureDeadlines && (signal.aborted || timedOut)) {
+					networkStalled = true;
+					void page.waitForNetworkIdle({ idleTime, timeout: 0 }).then(
+						() => { networkStalled = false; },
+						() => undefined,
+					);
+				}
+				if (!timedOut || timeout === defaultTimeout) throw error;
+			}
+		}
+		throw new Error(networkDeadlineError);
+	}
+
+	async function waitForFigureReady(signal: AbortSignal) {
+		await waitForFigureNetworkIdle(signal);
+		signal.throwIfAborted();
+		const remaining = figureDeadlines && figureDeadlines.watchdog - performance.now();
+		const budget = remaining === undefined
+			? undefined
+			: Math.floor(remaining - Math.min(1000, remaining / 2));
+		if (budget === undefined || budget > 0) {
+			const timeout = budget === undefined
+				? undefined
+				: Math.min(page.getDefaultTimeout(), budget);
+			try {
+				await page.waitForFunction('document.fonts?.ready', { timeout });
+				return;
+			} catch (error) {
+				if (budget === undefined || timeout !== budget || !(error instanceof puppeteer.TimeoutError))
+					throw error;
+			}
+		}
+		fontCutoffReached = true;
+		throw new Error(fontDeadlineError);
+	}
+
+	async function figureFailure() {
+		if (networkStalled && figureDeadlines && performance.now() >= figureDeadlines.stalled)
+			return `Error: ${networkDeadlineError}`;
+		if (fontCutoffReached)
+			return page.evaluate("document.fonts.status === 'loading'").then(
+				loading => {
+					if (loading) return `Error: ${fontDeadlineError}`;
+					fontCutoffReached = false;
+					return undefined;
+				},
+				error => String(error) || 'Unknown Error',
+			);
+		return undefined;
+	}
+
 	async function figure(cmd: FigureData) {
+		const failureMessage = await figureFailure();
+		if (failureMessage) return { success: false, failureMessage };
+		if (figureCaptures.size)
+			return { success: false, failureMessage: 'Another figure capture is still in progress' };
+		const controller = new AbortController();
+		figureCaptures.set(cmd.domId, controller);
 		try {
-			return await handleFigureRequest(page, cmd, app);
+			return await handleFigureRequest(page, cmd, app, controller.signal, waitForFigureReady);
 		} catch (error) {
 			return {
 				success: false,
 				failureMessage: String(error) || 'Unknown Error',
 			};
+		} finally {
+			figureCaptures.delete(cmd.domId);
 		}
 	}
 
 	async function cxlRunner(cmd: RunnerCommand): Promise<Result> {
 		const type = cmd.type;
 		if (type === 'figure') {
-			return figure(cmd);
+			const { scheduled, ...data } = cmd;
+			if (!scheduled)
+				return {
+					success: false,
+					failureMessage: 'Figure capture requires a scheduler-aware @cxl/spec',
+				};
+			return figure(data);
+		} else if (type === 'figurePrepare') {
+			const failure = await figureFailure();
+			return { success: !failure, failureMessage: failure ?? '' };
+		} else if (type === 'figureCancel') {
+			figureCaptures.get(cmd.domId)?.abort();
+			return { success: true, failureMessage: 'Figure cancelled' };
 		} else if (type === 'hover' || type === 'tap' || type === 'click') {
 			await using el = await element(cmd.element);
 			await el[type]();
@@ -439,7 +539,7 @@ async function createPage(
 			return {
 				success: true,
 				failureMessage: 'Concurrency',
-				concurrency,
+				queueFigures: true,
 			};
 		} else {
 			return {
@@ -981,8 +1081,6 @@ export async function collectCoverage(session: CDPSession) {
 	return result.result;
 }
 
-let screenshotQueue = Promise.resolve();
-
 async function parsePNG(buffer: Uint8Array) {
 	const PNG = (await import('pngjs')).PNG;
 	return new Promise<PNG>((resolve, reject) => {
@@ -994,50 +1092,40 @@ async function parsePNG(buffer: Uint8Array) {
 	});
 }
 
-function screenshot(page: Page, domId: string, html: string) {
-	return new Promise<Uint8Array>((resolve, reject) => {
-		const id = `#${domId}`;
-		screenshotQueue = screenshotQueue.then(() => {
-			return page
-				.$eval(
-					id,
-					(el: HTMLElement, html) => {
-						el.innerHTML = html;
-						el.style.zIndex = '10';
-						el.getRootNode()?.activeElement?.blur();
-					},
-					html,
-				)
-				.then(async () => {
-					await page.waitForNetworkIdle({
-						idleTime: 120,
-						timeout: 5000,
-					});
-
-					await page.waitForFunction('document.fonts?.ready');
-					await page.mouse.move(350, -100);
-					const el = await page.$(id);
-
-					return el?.screenshot({
-						type: 'png',
-						encoding: 'binary',
-					});
-				})
-				.then(
-					buffer => {
-						if (ArrayBuffer.isView(buffer)) resolve(buffer);
-						else reject(new Error('Invalid value returned by screenshot()'));
-					},
-					e => reject(e instanceof Error ? e : new Error(String(e))),
-				);
-		});
-	});
+async function screenshot(
+	page: Page,
+	domId: string,
+	html: string,
+	signal: AbortSignal,
+	waitForReady: (signal: AbortSignal) => Promise<void>,
+) {
+	const id = `#${domId}`;
+	await page.$eval(
+		id,
+		(el: HTMLElement, html: string) => {
+			el.innerHTML = html;
+			el.style.zIndex = '10';
+			el.getRootNode()?.activeElement?.blur();
+		},
+		html,
+	);
+	await waitForReady(signal);
+	signal.throwIfAborted();
+	await page.mouse.move(350, -100);
+	const el = await page.$(id);
+	signal.throwIfAborted();
+	const buffer = await el?.screenshot({ type: 'png', encoding: 'binary' });
+	if (!ArrayBuffer.isView(buffer))
+		throw new Error('Invalid value returned by screenshot()');
+	return buffer;
 }
 
 async function handleFigureRequest(
 	page: Page,
 	data: FigureData,
 	app: SpecRunner,
+	signal: AbortSignal,
+	waitForReady: (signal: AbortSignal) => Promise<void>,
 ): Promise<Result> {
 	const { name, domId, html } = data;
 	const baseline = (data.baseline = join(
@@ -1047,7 +1135,7 @@ async function handleFigureRequest(
 	const filename = (data.actual = `spec/${name}.png`);
 	const [original, buffer] = await Promise.all([
 		readFile(baseline).catch(() => undefined),
-		screenshot(page, domId, html),
+		screenshot(page, domId, html, signal, waitForReady),
 	]);
 
 	await mkdir('spec').catch(() => false);
@@ -1091,7 +1179,7 @@ async function handleFigureRequest(
 	};
 }
 
-export default async function runPuppeteer(app: SpecRunner) {
+export default async function runPuppeteer(app: SpecRunner, figureDeadlines?: FigureDeadlines) {
 	const instrumentation = getHostBenchmarkInstrumentation();
 	const args = [
 		'--no-sandbox',
@@ -1129,7 +1217,7 @@ export default async function runPuppeteer(app: SpecRunner) {
 		}));
 		if (app.verbose) app.log(`Puppeteer ${await browser.version()}`);
 
-		const { suite, coverage } = await createPage(app, browser, 0);
+		const { suite, coverage } = await createPage(app, browser, figureDeadlines);
 		const benchmark = await processBenchmarks(
 			suite,
 			() => getBenchmarkEnvironment(browser, args.join(' ')),

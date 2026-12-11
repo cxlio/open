@@ -1,5 +1,5 @@
 import { spec } from '@cxl/spec';
-import type { BenchmarkData, JsonResult } from '@cxl/spec';
+import type { BenchmarkData, JsonResult, TestApi } from '@cxl/spec';
 import browserRunner, {
 	collectCoverage,
 	ProxyManager,
@@ -24,7 +24,8 @@ import { once } from 'node:events';
 import { setImmediate as nextTurn, setTimeout as delay } from 'node:timers/promises';
 import { createServer } from 'http';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { basename, join } from 'path';
+import { promisify } from 'node:util';
 
 function registerCrashingService(manager: ProxyManager, args: string[]) {
 	const spawned = channel('child_process');
@@ -201,7 +202,395 @@ function expectedCoverage(files: string[]) {
 	);
 }
 
+async function runBrowserFixture(dir: string, hardTimeout = 4000): Promise<Report> {
+	await writeFile(
+		join(dir, 'driver.mjs'),
+		`import { writeFile } from 'node:fs/promises';
+import { registerImportMap } from '../importmap.js';
+registerImportMap({ imports: { '@cxl/program': '../../program/index.js' } }, process.cwd());
+const { run } = await import('../runner.js');
+await writeFile('clock.js', 'export const started = ' + Date.now());
+const report = await run({
+	entryFile: './test.js',
+	importmap: ${JSON.stringify(browserImportmap)},
+	reportPath: 'test-report.json',
+	vfsRoot: '../..',
+	hardTimeout: ${hardTimeout},
+	sources: new Map(),
+	log: () => {},
+});
+process.stdout.write(JSON.stringify(report), () => process.exit(0));`,
+	);
+	const { stdout } = await promisify(execFile)(process.execPath, ['driver.mjs'], {
+		cwd: dir,
+		timeout: hardTimeout + 250,
+	});
+	const report: Report = JSON.parse(stdout);
+	return report;
+}
+
 const tester = spec('tester', s => {
+	s.test('queued figures get their full timeout with coverage enabled', async (a: TestApi) => {
+		const dir = await mkdtemp(join(import.meta.dirname, 'figure-queue-'));
+		const fixture = basename(dir);
+		const figures = [`${fixture}-slow`, `${fixture}-queued`];
+		const generatedFiles: string[] = [];
+		const server = createServer((_, response) => {
+			const pending = new AbortController();
+			response.once('close', () => pending.abort());
+			void delay(1000, undefined, { signal: pending.signal }).then(() => {
+				response.setHeader('content-type', 'image/svg+xml');
+				response.end('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
+			}, () => undefined);
+		});
+		try {
+			server.listen(0, '127.0.0.1');
+			await once(server, 'listening');
+			const address = server.address();
+			a.assert(address && typeof address !== 'string', 'Expected a TCP address');
+			await writeFile(
+				join(dir, 'test.js'),
+				`import { spec } from '@cxl/spec';
+export default spec('figure queue', async s => {
+	await s.proxy('/slow-image', 'http://127.0.0.1:${address.port}');
+	s.setTimeout(3000);
+	s.figure(${JSON.stringify(figures[0])}, '<img alt="" src="/slow-image">');
+	s.setTimeout(900);
+	s.figure(${JSON.stringify(figures[1])}, '<p>Screenshot</p>');
+});`,
+			);
+			const report = await browserRunner({
+				entryFile: `./${fixture}/test.js`,
+				importmap: browserImportmap,
+				ignoreCoverage: false,
+				mjs: true,
+				node: false,
+				updateBaselines: false,
+				reportPath: 'test-report.json',
+				vfsRoot: '..',
+				sources: new Map(),
+				log: () => {},
+				onGeneratedFile: path => generatedFiles.push(path),
+			});
+			a.assert(
+				report.success,
+					report.testReport.tests
+						.flatMap(test => test.results)
+						.concat(report.testReport.results)
+						.filter(result => !result.success)
+						.map(result => result.failureMessage)
+						.join('\n'),
+				);
+			a.ok(report.summary.coverage, 'Browser coverage report is present');
+			a.equalValues(
+				report.testReport.tests
+					.flatMap(test => test.results)
+					.flatMap(result =>
+						result.data?.type === 'figure' ? [result.data.name] : [],
+					),
+				figures,
+			);
+		} finally {
+			const closed = new Promise(resolve => server.close(resolve));
+			server.closeAllConnections();
+			await Promise.all([
+				closed,
+				rm(dir, { recursive: true, force: true }),
+				...generatedFiles.map(path => rm(path, { force: true })),
+			]);
+		}
+	});
+
+	s.test('independent browser runs do not share the figure queue', async (a: TestApi) => {
+		const dir = await mkdtemp(join(import.meta.dirname, 'figure-independent-'));
+		const fixture = basename(dir);
+		const generatedFiles: string[] = [];
+		let startSlow: (() => void) | undefined;
+		let startHealthy: (() => void) | undefined;
+		let finishSlow: (() => void) | undefined;
+		const server = createServer((request, response) => {
+			if (request.url === '/healthy') {
+				startHealthy = () => { response.end(); };
+				startSlow?.();
+			} else if (request.url === '/slow') {
+				if (startHealthy) response.end();
+				else startSlow = () => { response.end(); };
+			} else {
+				finishSlow = () => { response.end(); };
+				startHealthy?.();
+			}
+		});
+		try {
+			server.listen(0, '127.0.0.1');
+			await once(server, 'listening');
+			const address = server.address();
+			a.assert(address && typeof address !== 'string', 'Expected a TCP address');
+			const runFigure = async (name: 'healthy' | 'slow', timeout: number) => {
+				const figure = `${fixture}-${name}`;
+				await writeFile(
+					join(dir, `${name}.js`),
+					`import { spec } from '@cxl/spec';
+export default spec('${name} browser', async s => {
+	await s.proxy('/fixture', 'http://127.0.0.1:${address.port}');
+	await fetch('/fixture/${name}');
+	s.setTimeout(${timeout});
+	s.figure('${figure}', '<p>Screenshot</p>'${name === 'slow'
+						? ", () => { void fetch('/fixture/stall').catch(() => {}); }"
+						: ''});
+});`,
+				);
+				return browserRunner({
+					entryFile: `./${fixture}/${name}.js`,
+					importmap: browserImportmap,
+					reportPath: 'test-report.json',
+					vfsRoot: '..',
+					sources: new Map(),
+					log: () => {},
+					onGeneratedFile: path => generatedFiles.push(path),
+				});
+			};
+			const [healthy, slow] = await Promise.all([
+				runFigure('healthy', 900).finally(() => finishSlow?.()),
+				runFigure('slow', 2500),
+			]);
+			a.ok(finishSlow, 'The other browser had a request in flight');
+			a.ok(healthy.success, JSON.stringify(healthy.testReport));
+			a.ok(slow.success, JSON.stringify(slow.testReport));
+		} finally {
+			const closed = new Promise(resolve => server.close(resolve));
+			server.closeAllConnections();
+			await Promise.all([
+				closed,
+				rm(dir, { recursive: true, force: true }),
+				...generatedFiles.map(path => rm(path, { force: true })),
+			]);
+		}
+	});
+
+	s.test('healthy figures can run with a shorter runner timeout', async a => {
+		const dir = await mkdtemp(join(import.meta.dirname, 'figure-budget-'));
+		try {
+			await writeFile(
+				join(dir, 'test.js'),
+				`import { spec } from '@cxl/spec';
+export default spec('healthy figure', s => {
+	s.figure('button', '<button type="button">Capture</button>');
+});`,
+			);
+			const report = await runBrowserFixture(dir);
+			a.ok(report.success, 'The healthy figure completes inside the runner timeout');
+			a.ok(
+				report.testReport.tests.some(test =>
+					test.results.some(result => result.success && result.data?.type === 'figure'),
+				),
+				'The report includes the captured figure',
+			);
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	s.test('stalled figure requests return a timeout report', async (a: TestApi) => {
+		const dir = await mkdtemp(join(import.meta.dirname, 'figure-stall-'));
+		const figures = Array.from({ length: 20 }, (_, i) => `figure-${i}`);
+		let requested = false;
+		const server = createServer(() => {
+			requested = true;
+		});
+		try {
+			server.listen(0, '127.0.0.1');
+			await once(server, 'listening');
+			const address = server.address();
+			a.assert(address && typeof address !== 'string', 'Expected a TCP address');
+			await writeFile(
+				join(dir, 'test.js'),
+				`import { spec } from '@cxl/spec';
+export default spec('figure stall', async s => {
+	await s.proxy('/stall', 'http://127.0.0.1:${address.port}');
+	void fetch('/stall').catch(() => {});
+	let initialized = 0;
+	s.setTimeout(350);
+	const captures = ${JSON.stringify(figures)}.map(name =>
+		s.figure(name, '<p>Screenshot</p>', () => { initialized++; }));
+	s.afterAll(async () => {
+		await Promise.all(captures);
+		if (initialized === captures.length) throw new Error('Figures rejected at the reporting cutoff ran setup');
+	});
+});`,
+			);
+			const report = await runBrowserFixture(dir);
+			a.ok(requested, 'The HTTP request reached the server');
+			a.ok(report.summary.coverage, 'Browser coverage report is present');
+			a.equal(report.success, false);
+			a.ok(!report.testReport.results.length, JSON.stringify(report.testReport.results));
+			const failures = report.testReport.tests.map(test =>
+				test.results.find(r => !r.success)?.failureMessage,
+			);
+			const networkDeadline = 'Error: Figure network did not become idle before the runner deadline';
+			const firstNetworkDeadline = failures.indexOf(networkDeadline);
+			a.ok(firstNetworkDeadline >= 2, 'Multiple figures get their own timeout before the runner deadline');
+			a.equalValues(
+				failures,
+				figures.map((name, i) =>
+					i < firstNetworkDeadline ? `Async test "${name}" timed out after 350ms` : networkDeadline,
+				),
+			);
+		} finally {
+			const closed = new Promise(resolve => server.close(resolve));
+			server.closeAllConnections();
+			await Promise.all([closed, rm(dir, { recursive: true, force: true })]);
+		}
+	});
+
+	s.test('the first stalled capture near the runner deadline is reported', async (a: TestApi) => {
+		const dir = await mkdtemp(join(import.meta.dirname, 'figure-late-stall-'));
+		let requested = false;
+		const server = createServer(() => {
+			requested = true;
+		});
+		try {
+			server.listen(0, '127.0.0.1');
+			await once(server, 'listening');
+			const address = server.address();
+			a.assert(address && typeof address !== 'string', 'Expected a TCP address');
+			await writeFile(
+				join(dir, 'test.js'),
+				`import { spec } from '@cxl/spec';
+import { started } from './clock.js';
+export default spec('late figure stall', async s => {
+	await s.proxy('/stall', 'http://127.0.0.1:${address.port}');
+	await new Promise(resolve => setTimeout(resolve, Math.max(0, started + 1500 - Date.now())));
+	s.figure('healthy', '<p>Healthy</p>');
+	s.figure('stalled', '<img alt="" src="/stall">');
+});`,
+			);
+			const report = await runBrowserFixture(dir, 4500);
+			const [healthy, stalled] = report.testReport.tests;
+			a.ok(healthy?.results.some(result => result.success && result.data?.type === 'figure'));
+			a.ok(requested, 'The stalled figure started its request');
+			a.equal(
+				stalled?.results.find(result => !result.success)?.failureMessage,
+				'Error: Figure network did not become idle before the runner deadline',
+			);
+		} finally {
+			const closed = new Promise(resolve => server.close(resolve));
+			server.closeAllConnections();
+			await Promise.all([closed, rm(dir, { recursive: true, force: true })]);
+		}
+	});
+
+	s.test('figures recover after a transient network stall', async (a: TestApi) => {
+		const dir = await mkdtemp(join(import.meta.dirname, 'figure-recovery-'));
+		let recovered = false;
+		let releaseStall: (() => void) | undefined;
+		let requested = false;
+		const server = createServer((request, response) => {
+			if (request.url === '/stall') {
+				requested = true;
+				if (recovered) response.end();
+				else releaseStall = () => { response.end(); };
+			} else {
+				recovered = true;
+				releaseStall?.();
+				response.end();
+			}
+		});
+		try {
+			server.listen(0, '127.0.0.1');
+			await once(server, 'listening');
+			const address = server.address();
+			a.assert(address && typeof address !== 'string', 'Expected a TCP address');
+			await writeFile(
+				join(dir, 'test.js'),
+				`import { spec } from '@cxl/spec';
+import { started } from './clock.js';
+export default spec('figure recovery', async s => {
+	await s.proxy('/fixture', 'http://127.0.0.1:${address.port}');
+	s.setTimeout(250);
+	const stalled = s.figure('stalled', '<p>Stalled</p>', () => {
+		void fetch('/fixture/stall').catch(() => {});
+	});
+	s.setTimeout(5000);
+	s.test('later', async t => {
+		await stalled;
+		t.ok((await fetch('/fixture/recover')).ok, 'The stalled response was released');
+		await new Promise(resolve => setTimeout(resolve, Math.max(0, started + 3050 - Date.now())));
+		t.figure('healthy', '<p>Healthy</p>');
+	});
+});`,
+			);
+			const report = await runBrowserFixture(dir);
+			const [stalled, later] = report.testReport.tests;
+			a.ok(requested, 'The stalled figure started its request');
+			a.equal(
+				stalled?.results.find(result => !result.success)?.failureMessage,
+				'Async test "stalled" timed out after 250ms',
+			);
+			a.ok(later?.tests[0]?.results.some(result => result.success && result.data?.type === 'figure'),
+				'A healthy capture can run after the recovered stall’s cutoff');
+		} finally {
+			const closed = new Promise(resolve => server.close(resolve));
+			server.closeAllConnections();
+			await Promise.all([closed, rm(dir, { recursive: true, force: true })]);
+		}
+	});
+
+	s.test('a stalled font body does not prevent the figure report', async a => {
+		const dir = await mkdtemp(join(import.meta.dirname, 'figure-font-stall-'));
+		const worker = `${basename(dir)}.js`;
+		const queuedNames = Array.from({ length: 15 }, (_, index) => `queued font ${index}`);
+		const workerFile = join(import.meta.dirname, '..', worker);
+		try {
+			await writeFile(
+				workerFile,
+				`self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
+self.addEventListener('fetch', event => {
+	if (event.request.destination !== 'font') return;
+	const body = new ReadableStream({
+		start(controller) { controller.enqueue(new Uint8Array([0x77, 0x4f, 0x46, 0x32])); }
+	});
+	event.respondWith(new Response(body, { headers: { 'content-type': 'font/woff2' } }));
+});`,
+			);
+			await writeFile(
+				join(dir, 'test.js'),
+				`import { spec } from '@cxl/spec';
+import { started } from './clock.js';
+export default spec('font stall', async s => {
+	await navigator.serviceWorker.register('/${worker}');
+	if (!navigator.serviceWorker.controller)
+		await new Promise(resolve => navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true }));
+	await new Promise(resolve => setTimeout(resolve, Math.max(0, started + 1500 - Date.now())));
+	const font = new FontFace('Stalled', 'url(/stall.woff2)');
+	document.fonts.add(font);
+	void font.load().catch(() => {});
+	s.setTimeout(450);
+	const capture = s.figure('stalled font', '<p style="font-family: Stalled">Screenshot</p>');
+	s.setTimeout(5000);
+	for (const name of ${JSON.stringify(queuedNames)}) s.figure(name, '<p>Screenshot</p>');
+	s.afterAll(() => capture);
+});`,
+			);
+			const report = await runBrowserFixture(dir, 4500);
+			const [stalled, ...queued] = report.testReport.tests;
+			a.equal(
+				stalled?.results.find(result => !result.success)?.failureMessage,
+				'Async test "stalled font" timed out after 450ms',
+			);
+			a.equalValues(queued.map(test => test.name), queuedNames);
+			for (const figure of queued)
+				a.equal(
+					figure.results.find(result => !result.success)?.failureMessage,
+					'Error: Figure fonts did not become ready before the runner deadline',
+				);
+		} finally {
+			await Promise.all([
+				rm(dir, { recursive: true, force: true }),
+				rm(workerFile, { force: true }),
+			]);
+		}
+	});
+
 	s.test('service worker module import and replacement', async a => {
 		const files = ['service-worker.js', 'service-worker-dependency.js'];
 		const expectedCoverageFiles = await expectedCoverage(files);

@@ -262,10 +262,6 @@ export default spec('figure queue', async s => {
 			const report = await browserRunner({
 				entryFile: `./${fixture}/test.js`,
 				importmap: browserImportmap,
-				ignoreCoverage: false,
-				mjs: true,
-				node: false,
-				updateBaselines: false,
 				reportPath: 'test-report.json',
 				vfsRoot: '..',
 				sources: new Map(),

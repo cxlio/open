@@ -818,8 +818,8 @@ export abstract class TestApiBase<T extends TestApiBase<T>> {
 						domId,
 						html,
 					};
-					const capture = Promise.resolve(
-						__cxlRunner(onCapture ? { ...data, scheduled: true } : data),
+					const capture = __cxlRunner(
+						onCapture ? { ...data, scheduled: true } : data,
 					);
 					const settled = onCapture?.(capture, domId);
 					let match: Result;

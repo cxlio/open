@@ -25,8 +25,10 @@ export {
 
 export type SpecRunnerOptions = ParametersResult<typeof parameters>;
 
-export type SpecRunner = Omit<SpecRunnerOptions, '$' | 'grep'> & {
+export type SpecRunner = Omit<SpecRunnerOptions, '$' | 'grep' | 'concurrency'> & {
+	concurrency?: number;
 	entryFile: string;
+	additionalEntries?: string[];
 	expectedCoverageFiles?: TestCoverage[];
 	hardTimeout?: number;
 	importmap?: string;
@@ -46,6 +48,10 @@ export interface Output {
 
 // CLI parameters prefixed by --
 const parameters = {
+	concurrency: {
+		type: 'string',
+		help: 'Browser test slots shared across independent suite files (default: 5).',
+	},
 	node: {
 		type: 'boolean',
 		help: 'Run specs using the Node.js runner (no browser).',
@@ -102,9 +108,11 @@ const start = program({}, async ({ log }) => {
 		(!Number.isInteger(args.failurePage) || args.failurePage < 1)
 	)
 		throw new Error('--failurePage must be a positive integer.');
-	const { $, grep: grepPattern, ...rest } = args;
+	const { $, concurrency, grep: grepPattern, ...rest } = args;
 	const config: SpecRunner = {
 		entryFile: $[0] || './test.js',
+		additionalEntries: args.node ? undefined : $.slice(1),
+		concurrency: concurrency === undefined ? undefined : Number(concurrency),
 		updateBaselines: false,
 		ignoreCoverage: false,
 		mjs: true,

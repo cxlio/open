@@ -230,6 +230,220 @@ process.stdout.write(JSON.stringify(report), () => process.exit(0));`,
 }
 
 const tester = spec('tester', s => {
+	s.test('exclude nested Node suite from coverage', async a => {
+		const dir = await mkdtemp(join(import.meta.dirname, 'node-entry-'));
+		try {
+			const entryFile = join(dir, 'suite.js');
+			await writeFile(join(dir, 'lib.js'), 'export const value = 42;');
+			await writeFile(entryFile, `import { spec } from ${JSON.stringify(import.meta.resolve('@cxl/spec'))};
+import { value } from './lib.js';
+export default spec('nested', s => s.test('value', t => t.equal(value, 42)));`);
+			const report = await run({
+				node: true,
+				entryFile,
+				reportPath: join(dir, 'report.json'),
+				sources: new Map(),
+				log: () => {},
+			});
+			a.ok(report.success);
+			a.equalValues(report.coverage?.map(file => file.url), ['lib.js']);
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	s.test('parallel suites cannot overwrite another capture', async a => {
+		const outputs: string[] = [];
+		try {
+			const report = await run({
+				entryFile: './test-parallel-element.js',
+				additionalEntries: ['./test-parallel-figure.js'],
+				importmap: browserImportmap,
+				vfsRoot: '..',
+				ignoreCoverage: true,
+				sources: new Map(),
+				reportPath: 'test-report.json',
+				onGeneratedFile: path => outputs.push(path),
+				log: () => {},
+			});
+			a.equal(report.summary.failureCount, 1);
+			a.ok(JSON.stringify(report.testReport).includes('Duplicate figure output:'));
+			a.equalValues(outputs, ['spec/parallel-duplicate.png']);
+		} finally {
+			await Promise.all(outputs.map(path => rm(path, { force: true })));
+		}
+	});
+
+	s.test('browser concurrency defaults to five and one runs serially', async a => {
+		const dir = await mkdtemp(join(import.meta.dirname, 'browser-limit-'));
+		try {
+			await writeFile(join(dir, 'test.js'), `import { spec } from '@cxl/spec';
+export default spec('limit', s => {
+	let active = 0, peak = 0;
+	for (let i = 0; i < 7; i++) s.test('ordinary ' + i, async t => {
+		peak = Math.max(peak, ++active);
+		await new Promise(resolve => setTimeout(resolve, 10));
+		active--;
+		t.ok(true);
+	});
+	s.afterAll(() => s.ok(true, String(peak)));
+});`);
+			for (const concurrency of [undefined, 1]) {
+				const report = await run({
+					entryFile: `./${basename(dir)}/test.js`,
+					concurrency,
+					importmap: browserImportmap,
+					vfsRoot: '..',
+					ignoreCoverage: true,
+					sources: new Map(),
+					reportPath: 'test-report.json',
+					log: () => {},
+				});
+				a.ok(report.success, JSON.stringify(report.testReport));
+				a.equal(report.testReport.results[0]?.message, String(concurrency ?? 5));
+			}
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	s.test('a cancelled capture releases its page without cancelling its peer', async a => {
+		const dir = await mkdtemp(join(import.meta.dirname, 'parallel-cancel-'));
+		const fixture = basename(dir);
+		const outputs: string[] = [];
+		try {
+			for (const name of ['slow', 'healthy', 'later'])
+				await writeFile(join(dir, name + '.js'), `import { spec } from '@cxl/spec';
+export default spec('${name}', s => {
+	${name === 'slow' ? "s.setTimeout(80); sessionStorage.setItem('old', 'yes');" : "s.equal(sessionStorage.getItem('old'), null);"}
+	s.figure('${fixture}-${name}', '<p>Screenshot</p>');
+});`);
+			const report = await run({
+				entryFile: `./${fixture}/slow.js`,
+				additionalEntries: [`./${fixture}/healthy.js`, `./${fixture}/later.js`],
+				concurrency: 2,
+				importmap: browserImportmap,
+				vfsRoot: '..',
+				sources: new Map(),
+				reportPath: 'test-report.json',
+				onGeneratedFile: path => outputs.push(path),
+				log: () => {},
+			});
+			a.equal(report.summary.failureCount, 1);
+			a.equal(report.testReport.tests[0]?.tests[0]?.results[0]?.failureMessage,
+				`Async test "${fixture}-slow" timed out after 80ms`);
+			a.equalValues(outputs.sort(), [`spec/${fixture}-healthy.png`, `spec/${fixture}-later.png`]);
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+			await Promise.all(outputs.map(path => rm(path, { force: true })));
+		}
+	});
+
+	s.test('browser slots overlap isolated input and figures and reuse pages', async (a: TestApi) => {
+		const dir = await mkdtemp(join(import.meta.dirname, 'parallel-'));
+		const fixture = basename(dir);
+		const files = [0, 1, 2].map(i => `./${fixture}/entry-${i}.js`);
+		const outputs: string[] = [];
+		const requests: string[] = [];
+		const pending = new Map<string, () => void>();
+		const server = createServer((request, response) => {
+			const path = request.url ?? '';
+			requests.push(path);
+			const phase = path.split('/')[1] ?? '';
+			if (phase === 'figure') {
+				response.setHeader('content-type', 'image/svg+xml');
+				response.write('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
+			}
+			const first = pending.get(phase);
+			if (first) {
+				first();
+				pending.delete(phase);
+			} else if (!path.endsWith('/2')) {
+				pending.set(phase, () => { response.end(); });
+				return;
+			}
+			response.end();
+		});
+		try {
+			server.listen(0, '127.0.0.1');
+			await once(server, 'listening');
+			const address = server.address();
+			a.assert(address && typeof address !== 'string', 'Expected a TCP address');
+			await writeFile(join(dir, 'label.js'), 'export function label(i) { return "item" + i; }');
+			for (const [i, file] of files.entries())
+				await writeFile(file, `import { spec } from '@cxl/spec';
+import { label } from './label.js';
+export default spec('suite ${i}', async s => {
+	const value = label(${i});
+	await s.proxy('/fixture', 'http://127.0.0.1:${address.port}');
+	s.test('excluded', t => t.ok(false));
+	s.testElement('input', async t => {
+		const input = document.createElement('input');
+		t.dom.append(input);
+		await t.action({ type: 'type', element: input, value });
+		const url = URL.createObjectURL(new Blob([
+			"onconnect = e => fetch('https://cxl-tester/fixture/input/${i}').then(r => e.ports[0].postMessage(r.ok), () => e.ports[0].postMessage(false))"
+		], {type: 'text/javascript'}));
+		const worker = new SharedWorker(url);
+		t.ok(await new Promise(resolve => worker.port.onmessage = e => resolve(e.data)));
+		worker.port.close();
+		URL.revokeObjectURL(url);
+		t.ok(document.hasFocus());
+		t.equal(document.activeElement, input);
+		t.equal(input.value, value);
+		t.figure('${fixture}-${i}', '<img alt="" src="/fixture/figure/${i}">');
+	});
+});`);
+			const report = await run({
+				entryFile: files[0] ?? '',
+				additionalEntries: files.slice(1),
+				concurrency: 2,
+				grep: /input/,
+				hardTimeout: 3500,
+				importmap: browserImportmap,
+				vfsRoot: '..',
+				sources: new Map(),
+				reportPath: 'test-report.json',
+				onGeneratedFile: path => outputs.push(path),
+				log: () => {},
+			});
+			a.ok(report.success, JSON.stringify(report.testReport));
+			a.equalValues(report.testReport.tests.map(t => t.name), ['suite 0', 'suite 1', 'suite 2']);
+			a.equalValues(requests.sort(), ['/figure/0', '/figure/1', '/figure/2', '/input/0', '/input/1', '/input/2']);
+			a.equalValues(outputs.sort(), files.map((_, i) => `spec/${fixture}-${i}.png`));
+			const library = report.coverage?.find(file => file.url.endsWith('/label.js'));
+			a.equal(library?.functions.find(fn => fn.functionName === 'label')?.ranges[0]?.count, 3);
+			a.ok(!report.coverage?.some(file => file.url.includes('/entry-')));
+		} finally {
+			server.close();
+			server.closeAllConnections();
+			await rm(dir, { recursive: true, force: true });
+			await Promise.all(outputs.map(path => rm(path, { force: true })));
+		}
+	});
+
+	for (const concurrency of [1, 2])
+		s.test(`worker coverage survives browser concurrency ${concurrency}`, async a => {
+			const files = ['service-worker.js', 'service-worker-dependency.js', 'shared-worker.js', 'shared-worker-dependency.js'];
+			const report = await run({
+				concurrency,
+				entryFile: './test-service-worker-fixture.js',
+				additionalEntries: ['./test-shared-worker-fixture.js'],
+				importmap: browserImportmap,
+				expectedCoverageFiles: await expectedCoverage(files),
+				vfsRoot: '..',
+				sources: new Map(),
+				reportPath: 'test-report.json',
+				log: () => {},
+			});
+			a.ok(report.success, JSON.stringify(report.testReport));
+			a.equal(report.summary.coverage?.fileTotal, files.length);
+			const worker = report.coverage?.find(file => file.url.endsWith('/service-worker.js'));
+			a.equal(worker?.functions.find(fn => fn.functionName === 'secondValue')?.ranges[0]?.count, 1);
+			for (const coverage of report.coverage ?? [])
+				a.ok(coverage.blockCovered > 0, coverage.url);
+		});
+
 	s.test('queued figures get their full timeout with coverage enabled', async (a: TestApi) => {
 		const dir = await mkdtemp(join(import.meta.dirname, 'figure-queue-'));
 		const fixture = basename(dir);
@@ -1709,6 +1923,15 @@ export default spec('managed proxy fixture', async s => {
 				report.summary.coverage?.functionCoveragePct,
 				33.33333333333333,
 			);
+		});
+
+		it.should('keep production files with a suite basename', async a => {
+			const report = await generateReport(suite, coverage, {
+				entryFile: './test.js',
+				additionalEntries: ['./tests/index.js'],
+				expectedCoverageFiles: [{ url: 'index.js', functions: [] }],
+			});
+			a.equal(report.coverage?.[0]?.url, 'index.js');
 		});
 
 		it.should('deduplicate equivalent expected coverage paths', async a => {

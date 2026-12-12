@@ -5,7 +5,7 @@ import type {
 } from '@cxl/spec';
 import type { BenchmarkReport } from './benchmark.js';
 import { writeFile } from 'fs/promises';
-import { basename } from 'path';
+import { basename, dirname, resolve } from 'path';
 
 export interface TestResult {
 	success: boolean;
@@ -73,6 +73,8 @@ export interface Report {
 
 export interface ReportOptions {
 	entryFile?: string;
+	additionalEntries?: string[];
+	coverageRoot?: string;
 	expectedCoverageFiles?: TestCoverage[];
 }
 
@@ -177,51 +179,48 @@ function resolveCoveragePath(path: string, paths: Iterable<string>) {
 	return match ?? normalizePath(path);
 }
 
-function isTestCoverageFile(url: string, options?: ReportOptions) {
-	const file = normalizePath(url);
-	const fileName = basename(file);
-	const entryFile = options?.entryFile
-		? normalizePath(options.entryFile)
-		: undefined;
-
-	return (
-		(!!entryFile &&
-			(file === entryFile || fileName === basename(entryFile))) ||
-		/^test(?:-.+)?\.js$/.test(fileName)
-	);
-}
-
-async function generateCoverageReport(
+function generateCoverageReport(
 	coverage: Coverage,
 	options?: ReportOptions,
 ) {
+	const root = options?.coverageRoot ?? dirname(options?.entryFile ?? '.');
+	const entries = new Set(
+		[options?.entryFile, ...(options?.additionalEntries ?? [])]
+			.filter((entry): entry is string => !!entry)
+			.map(entry => resolve(normalizePath(entry))),
+	);
+
+	function isTestCoverageFile(url: string) {
+		const path = normalizePath(url);
+		return /^test(?:-.+)?\.js$/.test(basename(path)) ||
+			entries.has(resolve(path)) ||
+			entries.has(resolve(root, path.replace(/^\/+/, '')));
+	}
+
 	const filtered = new Map<string, TestCoverage>();
 	const expected = options?.expectedCoverageFiles;
 	const expectedPaths = expected
-		? new Map(expected.map(file => [normalizePath(file.url), file]))
+		? new Set(expected.map(file => normalizePath(file.url)))
 		: undefined;
 	const ignoreRegex = /\/node_modules\//;
 	for (const script of coverage) {
 		const url = script.url;
 		const path = expectedPaths
-			? resolveCoveragePath(url, expectedPaths.keys())
+			? resolveCoveragePath(url, expectedPaths)
 			: normalizePath(url);
 		if (
 			(!expectedPaths || expectedPaths.has(path)) &&
 			!ignoreRegex.test(url) &&
-			!isTestCoverageFile(url, options)
+			!isTestCoverageFile(url)
 		) {
-			filtered.set(path, {
-				url: url,
-				functions: script.functions,
-			});
+			filtered.set(path, script);
 		}
 	}
 
 	for (const file of expected ?? []) {
 		const path = resolveCoveragePath(file.url, filtered.keys());
 		if (
-			!isTestCoverageFile(file.url, options) &&
+			!isTestCoverageFile(file.url) &&
 			!filtered.has(path)
 		) {
 			filtered.set(path, file);
@@ -323,7 +322,7 @@ export async function generateReport(
 		});
 	}
 	const coverage =
-		v8Coverage && (await generateCoverageReport(v8Coverage, options));
+		v8Coverage && generateCoverageReport(v8Coverage, options);
 	return {
 		success: testReport.failureCount === 0,
 		summary: {

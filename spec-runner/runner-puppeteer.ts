@@ -314,7 +314,6 @@ export async function startCoverage(session: CDPSession) {
 		void session.send('Profiler.disable').catch(() => undefined);
 		throw error;
 	}
-	return session;
 }
 
 async function handleConsole(msg: puppeteer.ConsoleMessage, app: SpecRunner) {
@@ -336,10 +335,6 @@ async function handleConsole(msg: puppeteer.ConsoleMessage, app: SpecRunner) {
 		} catch {
 			app.log(arg.toString());
 		}
-}
-
-async function openPage(browser: Browser) {
-	return await browser.newPage();
 }
 
 function press(element: { press(key: string): Promise<void> }, key: string) {
@@ -375,23 +370,34 @@ async function getBenchmarkEnvironment(
 }
 
 interface FigureDeadlines {
+	signal?: AbortSignal;
 	watchdog: number;
 	stalled: number;
 }
 
-async function createPage(
+interface PagePool {
+	results: JsonResult[];
+	outputs?: Set<string>;
+	figureDeadlines?: FigureDeadlines;
+	next(): [number, string] | undefined;
+	snapshot(page: Page, session: CDPSession): Promise<void>;
+}
+
+async function runPage(
 	app: SpecRunner,
-	browser: Browser,
-	figureDeadlines: FigureDeadlines | undefined,
+	page: Page,
+	proxies: ProxyManager,
+	server: ReturnType<typeof virtualFileServer>,
+	concurrency: number,
+	pool: PagePool,
 ) {
-	const proxies = new ProxyManager(message => app.log(message));
-	const coverageCleanup: (() => Promise<void>)[] = [];
-	const figureCaptures = new Map<string, AbortController>();
+	const { outputs, figureDeadlines } = pool;
+	const heldKeys = new Set<string>();
+	const figureCaptures = new Map<string, { controller: AbortController; done: Promise<Result> }>();
 	let networkStalled = false;
 	let fontCutoffReached = false;
 	const networkDeadlineError = 'Figure network did not become idle before the runner deadline';
 	const fontDeadlineError = 'Figure fonts did not become ready before the runner deadline';
-	let page: Page;
 	async function element(target: RunnerActionTarget) {
 		if (typeof target === 'string') {
 			const handle = await page.$(target);
@@ -453,7 +459,7 @@ async function createPage(
 				? undefined
 				: Math.min(page.getDefaultTimeout(), budget);
 			try {
-				await page.waitForFunction('document.fonts?.ready', { timeout });
+				await page.waitForFunction('document.fonts?.ready', { timeout, signal });
 				return;
 			} catch (error) {
 				if (budget === undefined || timeout !== budget || !(error instanceof puppeteer.TimeoutError))
@@ -485,9 +491,10 @@ async function createPage(
 		if (figureCaptures.size)
 			return { success: false, failureMessage: 'Another figure capture is still in progress' };
 		const controller = new AbortController();
-		figureCaptures.set(cmd.domId, controller);
+		const done = handleFigureRequest(page, cmd, app, controller.signal, waitForFigureReady, outputs);
+		figureCaptures.set(cmd.domId, { controller, done });
 		try {
-			return await handleFigureRequest(page, cmd, app, controller.signal, waitForFigureReady);
+			return await done;
 		} catch (error) {
 			return {
 				success: false,
@@ -512,7 +519,7 @@ async function createPage(
 			const failure = await figureFailure();
 			return { success: !failure, failureMessage: failure ?? '' };
 		} else if (type === 'figureCancel') {
-			figureCaptures.get(cmd.domId)?.abort();
+			figureCaptures.get(cmd.domId)?.controller.abort();
 			return { success: true, failureMessage: 'Figure cancelled' };
 		} else if (type === 'hover' || type === 'tap' || type === 'click') {
 			await using el = await element(cmd.element);
@@ -525,6 +532,8 @@ async function createPage(
 			await using el = await element(cmd.element);
 			await el.focus();
 			await keyboardEvent(page.keyboard, type, cmd.value);
+			if (type === 'keyDown') heldKeys.add(cmd.value);
+			else heldKeys.delete(cmd.value);
 		} else if (type === 'drag') {
 			await using el = await element(cmd.element);
 			await using target = await element(cmd.target);
@@ -540,6 +549,7 @@ async function createPage(
 				success: true,
 				failureMessage: 'Concurrency',
 				queueFigures: true,
+				concurrency,
 			};
 		} else {
 			return {
@@ -551,74 +561,134 @@ async function createPage(
 		return { success: true, failureMessage: 'Element' };
 	}
 
-	try {
-		const pageError: Result[] = [];
-		const coverageSessions: CDPSession[] | undefined = app.ignoreCoverage
-			? undefined
-			: [];
-		const server = virtualFileServer(app, proxies);
-		const workers = await interceptWorkers(
-			browser,
-			app,
-			server,
-			coverageSessions,
-			coverageCleanup,
+	const pageError: Result[] = [];
+	page.on('console', msg => {
+		if (app.verbose)
+			handleConsole(msg, app).catch(e => console.error(e));
+	});
+	page.on('pageerror', msg => {
+		app.log(msg);
+		pageError.push({ success: false, failureMessage: String(msg) });
+	});
+	page.on('requestfailed', req => {
+		app.log(
+			`requestfailed: ${req.method()} ${req.url()} ${
+				req.failure()?.errorText
+			}`,
 		);
-		page = await openPage(browser);
-		if (coverageSessions)
-			coverageSessions.push(
-				await startCoverage(await page.createCDPSession()),
-			);
-		const entryFile = app.vfsRoot
-			? `./${relative(app.vfsRoot, app.entryFile)}`
-			: app.entryFile;
+	});
 
-		page.on('console', msg => {
-			if (app.verbose)
-				handleConsole(msg, app).catch(e => console.error(e));
-		});
-		page.on('pageerror', msg => {
-			app.log(msg);
-			pageError.push({ success: false, failureMessage: String(msg) });
-		});
-		page.on('requestfailed', req => {
-			app.log(
-				`requestfailed: ${req.method()} ${req.url()} ${
-					req.failure()?.errorText
-				}`,
-			);
-		});
+	await page.exposeFunction('__cxlRunner', cxlRunner);
+	if (app.browserUrl) await page.goto(app.browserUrl);
+	const session = await page.createCDPSession();
+	if (outputs) {
+		await session.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+	} else await page.bringToFront();
+	await page.setRequestInterception(true);
+	interceptPage(page, app, server);
 
-		await page.exposeFunction('__cxlRunner', cxlRunner);
-		if (app.browserUrl) await goto(app, page, app.browserUrl);
-
-		// Prevent unexpected focus behavior
-		await page.bringToFront();
-
-		await page.setRequestInterception(true);
-		interceptPage(page, app, server);
-		workers.startSharedWorkers();
-		let suite;
-		try {
-			suite = await mjsRunner(page, app, entryFile);
-		} finally {
-			await workers.drain();
+	let reused = false;
+	for (let job = pool.next(); job; job = pool.next()) {
+		if (reused) {
+			for (const key of heldKeys) await keyboardEvent(page.keyboard, 'keyUp', key);
+			heldKeys.clear();
+			await session.send('Storage.clearDataForOrigin', {
+				origin: 'https://cxl-tester',
+				storageTypes: 'all',
+			});
+			await page.evaluate('sessionStorage.clear()');
 		}
-		if (pageError.length) suite.results.push(...pageError);
+		reused = true;
+		const [index, entry] = job;
+		const entryFile = app.vfsRoot
+			? `./${relative(app.vfsRoot, entry)}`
+			: entry;
+		networkStalled = fontCutoffReached = false;
+		try {
+			if (!app.ignoreCoverage) await startCoverage(session);
+			const suite = await mjsRunner(page, app, entryFile);
+			if (!app.ignoreCoverage) await pool.snapshot(page, session);
+			suite.results.push(...pageError.splice(0));
+			pool.results[index] = suite;
+		} finally {
+			for (const capture of figureCaptures.values()) {
+				capture.controller.abort();
+				await Promise.allSettled([capture.done]);
+			}
+			await proxies.close();
+		}
+	}
+}
 
-		const coverage = coverageSessions
-			? generateCoverage(
-					await Promise.all([
-						...coverageSessions.map(collectCoverage),
-						workers.collect(),
-					]),
-					app,
-				)
+async function runPages(
+	app: SpecRunner,
+	browser: Browser,
+	entries: string[],
+	concurrency: number,
+	figureDeadlines?: FigureDeadlines,
+) {
+	const start = performance.now();
+	const count = Math.min(entries.length, concurrency);
+	const results: JsonResult[] = [];
+	const outputs = entries.length > 1 ? new Set<string>() : undefined;
+	const cleanup: (() => Promise<void>)[] = [];
+	const sessions: CDPSession[] | undefined = app.ignoreCoverage ? undefined : [];
+	const servers = new Map<string | undefined, ReturnType<typeof virtualFileServer>>();
+	const jobs = entries.entries();
+	let stopped = false;
+	function next() {
+		figureDeadlines?.signal?.throwIfAborted();
+		if (!stopped) return jobs.next().value;
+	}
+	try {
+		const workers = await interceptWorkers(
+			browser, app, servers, sessions, cleanup,
+		);
+		workers.startSharedWorkers();
+		const pool: PagePool = { outputs, next, results, snapshot: workers.snapshot, figureDeadlines };
+		const pages = await Promise.all(
+			Array.from({ length: count }, async () => {
+				const context = count === 1
+					? browser.defaultBrowserContext()
+					: await browser.createBrowserContext();
+				return context.newPage();
+			}),
+		);
+		const running = pages.map((page, index) => {
+			const proxies = new ProxyManager(message => app.log(message));
+			const server = virtualFileServer(app, proxies);
+			servers.set(page.browserContext().id, server);
+			const slots = Math.floor(concurrency / count) + Number(index < concurrency % count);
+			return runPage(app, page, proxies, server, slots, pool);
+		});
+		try {
+			await Promise.all(running);
+		} catch (error) {
+			stopped = true;
+			await Promise.allSettled(pages.map(page => page.close()));
+			await Promise.allSettled(running);
+			throw error;
+		}
+		await workers.drain();
+		const coverage = sessions
+			? generateCoverage(await Promise.all([
+					...sessions.map(collectCoverage), workers.collect(),
+				]), app)
 			: undefined;
+		const first = results[0];
+		if (!first) throw new Error('No suite results.');
+		const suite = outputs ? {
+			name: 'Browser suites',
+			tests: results.filter(test => !test.skipped),
+			only: [],
+			results: [],
+			skipped: results.every(test => test.skipped),
+			timeout: app.hardTimeout ?? 60000,
+			runTime: performance.now() - start,
+		} : first;
 		return { suite, coverage };
 	} finally {
-		await Promise.all(coverageCleanup.map(cleanup => cleanup()));
-		await proxies.close();
+		await Promise.all(cleanup.map(fn => fn()));
 	}
 }
 
@@ -635,7 +705,7 @@ interface VirtualResponse {
 	body?: Buffer | string;
 }
 
-function virtualFileServer(app: SpecRunner, proxies: ProxyManager) {
+function virtualFileServer(app: SpecRunner, proxies?: ProxyManager) {
 	const cwd = app.vfsRoot ? resolve(app.vfsRoot) : process.cwd();
 
 	if (app.verbose && app.vfsRoot)
@@ -696,7 +766,7 @@ function virtualFileServer(app: SpecRunner, proxies: ProxyManager) {
 		const url = new URL(req.url);
 		if (url.hostname !== 'cxl-tester') return;
 
-		const proxy = proxies.find(url.pathname);
+		const proxy = proxies?.find(url.pathname);
 		if (proxy) return proxyRequest(req, url, proxy[0], proxy[1]);
 
 		if (req.method !== 'GET') return;
@@ -799,13 +869,14 @@ async function excludePuppeteerServiceWorkers(session: CDPSession) {
 async function interceptWorkers(
 	browser: Browser,
 	app: SpecRunner,
-	server: ReturnType<typeof virtualFileServer>,
+	servers: Map<string | undefined, ReturnType<typeof virtualFileServer>>,
 	coverageSessions: CDPSession[] | undefined,
 	coverageCleanup: (() => Promise<void>)[],
 ) {
+	const staticServer = virtualFileServer(app);
 	const pending = new Set<Promise<void>>();
 	const workerSessions = new Map<Target, CDPSession | undefined>();
-	const serviceWorkers = new Set<CDPSession>();
+	const serviceWorkers = new Map<CDPSession, string | undefined>();
 	const snapshots: Protocol.Profiler.ScriptCoverage[] = [];
 
 	async function sampleWorker(session: CDPSession, final = false) {
@@ -830,10 +901,12 @@ async function interceptWorkers(
 	}
 
 	async function onRequest(
+		contextId: string | undefined,
 		session: CDPSession,
 		event: Protocol.Fetch.RequestPausedEvent,
 	) {
 		try {
+			const server = servers.get(contextId) ?? servers.get(undefined) ?? staticServer;
 			const response = await server({
 				url: event.request.url,
 				method: event.request.method,
@@ -885,7 +958,7 @@ async function interceptWorkers(
 				return;
 			}
 			workerSessions.set(target, session);
-			await configure(session, () => {
+			await configure(session, target.browserContext().id, () => {
 				if (workerSessions.has(target)) coverageSessions?.push(session);
 			});
 		} catch (error) {
@@ -895,11 +968,12 @@ async function interceptWorkers(
 
 	async function configure(
 		session: CDPSession,
+		contextId: string | undefined,
 		beforeResume: () => void | Promise<void>,
 	) {
 		try {
 			session.on('Fetch.requestPaused', event => {
-				onRequest(session, event).catch(error => console.error(error));
+				onRequest(contextId, session, event).catch(error => console.error(error));
 			});
 			await session.send('Fetch.enable', {
 				patterns: [{ urlPattern: 'https://cxl-tester/*' }],
@@ -947,13 +1021,15 @@ async function interceptWorkers(
 			if (!browserSession.detached) await browserSession.detach();
 		});
 		await excludePuppeteerServiceWorkers(browserSession);
-		browserSession.on('sessionattached', session => {
+		browserSession.on('Target.attachedToTarget', ({ sessionId, targetInfo }) => {
+			const session = browserSession.connection()?.session(sessionId);
+			if (!session) return;
+			const contextId = targetInfo.browserContextId;
 			track(
-				configure(session, async () => {
-					await Promise.all(
-						[...serviceWorkers].map(worker => sampleWorker(worker)),
-					);
-					if (!session.detached) serviceWorkers.add(session);
+				configure(session, contextId, async () => {
+					for (const [worker, id] of serviceWorkers)
+						if (id === contextId) await sampleWorker(worker);
+					if (!session.detached) serviceWorkers.set(session, contextId);
 				}).catch(error => {
 					if (!session.detached) throw error;
 				}),
@@ -963,7 +1039,7 @@ async function interceptWorkers(
 			serviceWorkers.delete(session);
 		});
 		browserSession.on('Fetch.requestPaused', event => {
-			onRequest(browserSession, event).catch(error =>
+			onRequest(undefined, browserSession, event).catch(error =>
 				console.error(error),
 			);
 		});
@@ -983,19 +1059,25 @@ async function interceptWorkers(
 	}
 	async function collect() {
 		await Promise.all(
-			[...serviceWorkers].map(worker => sampleWorker(worker, true)),
+			[...serviceWorkers.keys()].map(worker => sampleWorker(worker, true)),
 		);
 		return snapshots;
 	}
-	return { startSharedWorkers, drain, collect };
-}
-
-function goto(_app: SpecRunner, page: Page, url: string) {
-	return page.goto(url);
+	async function snapshot(page: Page, session: CDPSession) {
+		const result = await collectCoverage(session);
+		snapshots.push(...result);
+		for (const [worker, contextId] of serviceWorkers)
+			if (!page.browserContext().id || contextId === page.browserContext().id)
+				await sampleWorker(worker);
+		for (const [target, worker] of workerSessions)
+			if (worker && target.browserContext() === page.browserContext() && coverageSessions?.includes(worker))
+				await sampleWorker(worker);
+	}
+	return { startSharedWorkers, drain, collect, snapshot };
 }
 
 async function mjsRunner(page: Page, app: SpecRunner, entry: string) {
-	await goto(app, page, 'https://cxl-tester');
+	await page.goto('https://cxl-tester');
 
 	await page.setContent(`<base href="https://cxl-tester/${entry}">`);
 
@@ -1058,7 +1140,7 @@ function generateCoverage(
 			entries.length === 1 && entries[0]
 				? entries[0].functions
 				: mergeScriptFunctions(entries),
-	}));
+	})).sort((a, b) => a.url.localeCompare(b.url));
 }
 
 async function stopCoverage(session: CDPSession) {
@@ -1126,18 +1208,26 @@ async function handleFigureRequest(
 	app: SpecRunner,
 	signal: AbortSignal,
 	waitForReady: (signal: AbortSignal) => Promise<void>,
+	outputs?: Set<string>,
 ): Promise<Result> {
 	const { name, domId, html } = data;
 	const baseline = (data.baseline = join(
 		app.baselinePath ?? 'spec',
 		`${name}.png`,
 	));
-	const filename = (data.actual = `spec/${name}.png`);
+	const filename = (data.actual = join('spec', `${name}.png`));
+	if (outputs) {
+		const path = resolve(filename);
+		if (outputs.has(path))
+			return { success: false, failureMessage: 'Duplicate figure output: ' + path };
+		outputs.add(path);
+	}
 	const [original, buffer] = await Promise.all([
 		readFile(baseline).catch(() => undefined),
 		screenshot(page, domId, html, signal, waitForReady),
 	]);
 
+	signal.throwIfAborted();
 	await mkdir('spec').catch(() => false);
 	await writeFile(filename, buffer);
 	app.onGeneratedFile?.(filename);
@@ -1180,6 +1270,12 @@ async function handleFigureRequest(
 }
 
 export default async function runPuppeteer(app: SpecRunner, figureDeadlines?: FigureDeadlines) {
+	const concurrency = app.concurrency ?? 5;
+	if (!Number.isSafeInteger(concurrency) || concurrency < 1)
+		throw new Error('--concurrency must be a positive integer.');
+	const entries = [app.entryFile, ...(app.additionalEntries ?? [])];
+	if (new Set(entries.map(entry => resolve(entry))).size !== entries.length)
+		throw new Error('Duplicate browser suite entry.');
 	const instrumentation = getHostBenchmarkInstrumentation();
 	const args = [
 		'--no-sandbox',
@@ -1202,6 +1298,8 @@ export default async function runPuppeteer(app: SpecRunner, figureDeadlines?: Fi
 		'--mute-audio', // avoid potentially different audio stack warnings
 		'--disable-extensions',
 	];
+	if (!app.ignoreCoverage && entries.length > concurrency)
+		args.push('--js-flags=--no-compilation-cache');
 	if (app.disableSecurity) args.push('--disable-web-security');
 
 	const userDataDir = await mkdtemp(join(tmpdir(), 'cxl-spec-runner-'));
@@ -1209,6 +1307,7 @@ export default async function runPuppeteer(app: SpecRunner, figureDeadlines?: Fi
 	try {
 		const browser = (browserToClose = await puppeteer.launch({
 			headless: 'shell',
+			signal: figureDeadlines?.signal,
 			args,
 			env: { ...process.env, HOME: userDataDir },
 			pipe: true,
@@ -1217,7 +1316,7 @@ export default async function runPuppeteer(app: SpecRunner, figureDeadlines?: Fi
 		}));
 		if (app.verbose) app.log(`Puppeteer ${await browser.version()}`);
 
-		const { suite, coverage } = await createPage(app, browser, figureDeadlines);
+		const { suite, coverage } = await runPages(app, browser, entries, concurrency, figureDeadlines);
 		const benchmark = await processBenchmarks(
 			suite,
 			() => getBenchmarkEnvironment(browser, args.join(' ')),
@@ -1227,6 +1326,8 @@ export default async function runPuppeteer(app: SpecRunner, figureDeadlines?: Fi
 		);
 		const report = await generateReport(suite, coverage, {
 			entryFile: app.entryFile,
+			additionalEntries: app.additionalEntries,
+			coverageRoot: app.vfsRoot ?? '.',
 			expectedCoverageFiles: app.expectedCoverageFiles,
 		});
 		await writeSpecificationDocument(app.documentPath, suite, {
@@ -1236,7 +1337,10 @@ export default async function runPuppeteer(app: SpecRunner, figureDeadlines?: Fi
 		report.benchmark = benchmark;
 		return report;
 	} finally {
-		await browserToClose?.close();
-		await rm(userDataDir, { recursive: true, force: true });
+		try {
+			await browserToClose?.close();
+		} finally {
+			await rm(userDataDir, { recursive: true, force: true });
+		}
 	}
 }

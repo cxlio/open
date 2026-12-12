@@ -1,7 +1,7 @@
 ## Usage
 
 ```sh
-cxl-spec [entryFile] [options]
+cxl-spec [entryFile ...] [options]
 ```
 
 - `entryFile` defaults to `./test.js`
@@ -9,6 +9,7 @@ cxl-spec [entryFile] [options]
 
 ## Options
 
+- `--concurrency <n>` Share a positive integer budget across browser tests (default: 5). Use 1 for serial execution.
 - `--node` Run specs using the Node.js runner (no browser).
 - `--baselinePath <dir>` Directory containing baseline files used for comparisons.
 - `--updateBaselines` Overwrite baselines with current outputs.
@@ -91,3 +92,30 @@ for other environments.
 
 - **Basic interaction commands (browser)**
     - Supports `click`, `tap`, `hover`, `type`, `press`, and a `concurrency` capability response.
+
+## Browser concurrency
+
+```sh
+cxl-spec ./forms.js ./navigation.js ./dialogs.js --concurrency 4
+```
+
+Pass independent suites as separate entry files. The runner opens up to one
+page per entry, divides the slots among those pages (2, 1, 1 above), and
+reuses available pages for remaining entries. Reports follow entry order.
+Ordinary tests, figures and `testElement` share the budget. A single entry
+stays on one page: its figure queue still serializes screenshots. Keep tests
+that share setup or DOM in one entry. Give figures unique names across
+entries; duplicate output paths fail instead of overwriting another capture.
+
+Two local runs of ten independent suites, each typing into a focused input
+and capturing a figure with coverage enabled, took:
+
+| Slots | Run 1 | Run 2 |
+| --- | ---: | ---: |
+| 1 | 2507 ms | 2464 ms |
+| 4 | 1124 ms | 1028 ms |
+| 5 | 956 ms | 926 ms |
+
+All six runs reported 31 tests, zero failures, identical PNG hashes and
+the same coverage totals. More pages consume more memory and may not help
+short suites or workloads limited by CPU.

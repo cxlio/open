@@ -4,7 +4,6 @@ import type {
 	Page,
 	HTTPRequest,
 	CDPSession,
-	Target,
 	Protocol,
 } from 'puppeteer';
 import * as puppeteer from 'puppeteer';
@@ -632,7 +631,6 @@ async function runPages(
 	const results: JsonResult[] = [];
 	const outputs = entries.length > 1 ? new Set<string>() : undefined;
 	const cleanup: (() => Promise<void>)[] = [];
-	const sessions: CDPSession[] | undefined = app.ignoreCoverage ? undefined : [];
 	const servers = new Map<string | undefined, ReturnType<typeof virtualFileServer>>();
 	const jobs = entries.entries();
 	let stopped = false;
@@ -642,9 +640,8 @@ async function runPages(
 	}
 	try {
 		const workers = await interceptWorkers(
-			browser, app, servers, sessions, cleanup,
+			browser, app, servers, cleanup,
 		);
-		workers.startSharedWorkers();
 		const pool: PagePool = { outputs, next, results, snapshot: workers.snapshot, figureDeadlines };
 		const pages = await Promise.all(
 			Array.from({ length: count }, async () => {
@@ -670,11 +667,9 @@ async function runPages(
 			throw error;
 		}
 		await workers.drain();
-		const coverage = sessions
-			? generateCoverage(await Promise.all([
-					...sessions.map(collectCoverage), workers.collect(),
-				]), app)
-			: undefined;
+		const coverage = app.ignoreCoverage
+			? undefined
+			: generateCoverage([await workers.collect()], app);
 		const first = results[0];
 		if (!first) throw new Error('No suite results.');
 		const suite = outputs ? {
@@ -837,11 +832,14 @@ function isAutoAttachRequest<T>(
 	return method === 'Target.setAutoAttach' && params !== undefined;
 }
 
-async function excludePuppeteerServiceWorkers(session: CDPSession) {
+async function excludePuppeteerWorkers(session: CDPSession) {
 	const connection = session.connection();
 	if (!connection)
-		throw new Error('Service-worker coverage requires a CDP connection.');
-	const exclude = { type: TargetType.SERVICE_WORKER, exclude: true };
+		throw new Error('Worker interception requires a CDP connection.');
+	const exclude = [
+		{ type: TargetType.SERVICE_WORKER, exclude: true },
+		{ type: TargetType.SHARED_WORKER, exclude: true },
+	];
 	connection.on('sessionattached', child => {
 		const send = child.send.bind(child);
 		child.send = (method, params, options) =>
@@ -852,7 +850,7 @@ async function excludePuppeteerServiceWorkers(session: CDPSession) {
 					params.filter
 					? {
 							...params,
-							filter: [exclude, ...params.filter],
+							filter: [...exclude, ...params.filter],
 						}
 					: params,
 				options,
@@ -862,7 +860,7 @@ async function excludePuppeteerServiceWorkers(session: CDPSession) {
 		autoAttach: true,
 		waitForDebuggerOnStart: true,
 		flatten: true,
-		filter: [{ type: 'page', exclude: true }, exclude, {}],
+		filter: [{ type: 'page', exclude: true }, ...exclude, {}],
 	});
 }
 
@@ -870,13 +868,12 @@ async function interceptWorkers(
 	browser: Browser,
 	app: SpecRunner,
 	servers: Map<string | undefined, ReturnType<typeof virtualFileServer>>,
-	coverageSessions: CDPSession[] | undefined,
 	coverageCleanup: (() => Promise<void>)[],
 ) {
 	const staticServer = virtualFileServer(app);
 	const pending = new Set<Promise<void>>();
-	const workerSessions = new Map<Target, CDPSession | undefined>();
-	const serviceWorkers = new Map<CDPSession, string | undefined>();
+	const targets = new Map<CDPSession, Protocol.Target.TargetInfo>();
+	const workerSessions = new Map<CDPSession, string | undefined>();
 	const snapshots: Protocol.Profiler.ScriptCoverage[] = [];
 
 	async function sampleWorker(session: CDPSession, final = false) {
@@ -949,27 +946,9 @@ async function interceptWorkers(
 		}
 	}
 
-	async function attach(target: Target) {
-		workerSessions.set(target, undefined);
-		try {
-			const session = await target.createCDPSession();
-			if (!workerSessions.has(target)) {
-				await session.detach();
-				return;
-			}
-			workerSessions.set(target, session);
-			await configure(session, target.browserContext().id, () => {
-				if (workerSessions.has(target)) coverageSessions?.push(session);
-			});
-		} catch (error) {
-			if (workerSessions.has(target)) throw error;
-		}
-	}
-
 	async function configure(
 		session: CDPSession,
 		contextId: string | undefined,
-		beforeResume: () => void | Promise<void>,
 	) {
 		try {
 			session.on('Fetch.requestPaused', event => {
@@ -978,9 +957,11 @@ async function interceptWorkers(
 			await session.send('Fetch.enable', {
 				patterns: [{ urlPattern: 'https://cxl-tester/*' }],
 			});
-			if (coverageSessions) {
+			if (!app.ignoreCoverage) {
 				await startCoverage(session);
-				await beforeResume();
+				for (const [worker, id] of workerSessions)
+					if (id === contextId) await sampleWorker(worker);
+				if (!session.detached) workerSessions.set(session, contextId);
 			}
 		} catch (error) {
 			void session
@@ -991,89 +972,58 @@ async function interceptWorkers(
 		await session.send('Runtime.runIfWaitingForDebugger');
 	}
 
-	function onTarget(target: Target) {
-		if (target.type() !== TargetType.SHARED_WORKER) return;
-		track(attach(target));
-	}
-
-	function onTargetDestroyed(target: Target) {
-		const session = workerSessions.get(target);
-		workerSessions.delete(target);
+	const browserSession = await browser.target().createCDPSession();
+	coverageCleanup.push(async () => {
+		if (!browserSession.detached) await browserSession.detach();
+	});
+	await excludePuppeteerWorkers(browserSession);
+	browserSession.on('Target.attachedToTarget', ({ sessionId, targetInfo }) => {
+		const session = browserSession.connection()?.session(sessionId);
 		if (!session) return;
-		const index = coverageSessions?.indexOf(session) ?? -1;
-		if (index !== -1) coverageSessions?.splice(index, 1);
-		void session.detach().catch(() => undefined);
-	}
-
-	function startSharedWorkers() {
-		browser.on('targetcreated', onTarget);
-		browser.on('targetdestroyed', onTargetDestroyed);
-		coverageCleanup.push(() => {
-			browser.off('targetcreated', onTarget);
-			browser.off('targetdestroyed', onTargetDestroyed);
-			return Promise.resolve();
-		});
-	}
-
-	if (coverageSessions) {
-		const browserSession = await browser.target().createCDPSession();
-		coverageCleanup.push(async () => {
-			if (!browserSession.detached) await browserSession.detach();
-		});
-		await excludePuppeteerServiceWorkers(browserSession);
-		browserSession.on('Target.attachedToTarget', ({ sessionId, targetInfo }) => {
-			const session = browserSession.connection()?.session(sessionId);
-			if (!session) return;
-			const contextId = targetInfo.browserContextId;
-			track(
-				configure(session, contextId, async () => {
-					for (const [worker, id] of serviceWorkers)
-						if (id === contextId) await sampleWorker(worker);
-					if (!session.detached) serviceWorkers.set(session, contextId);
-				}).catch(error => {
-					if (!session.detached) throw error;
-				}),
-			);
-		});
-		browserSession.on('sessiondetached', session => {
-			serviceWorkers.delete(session);
-		});
-		browserSession.on('Fetch.requestPaused', event => {
-			onRequest(undefined, browserSession, event).catch(error =>
-				console.error(error),
-			);
-		});
-		await browserSession.send('Fetch.enable', {
-			patterns: [{ urlPattern: 'https://cxl-tester/*' }],
-		});
-		await browserSession.send('Target.setAutoAttach', {
-			autoAttach: true,
-			waitForDebuggerOnStart: true,
-			flatten: true,
-			filter: [{ type: TargetType.SERVICE_WORKER }],
-		});
-	}
+		const contextId = targetInfo.browserContextId;
+		targets.set(session, targetInfo);
+		track(
+			configure(session, contextId).catch(error => {
+				if (!session.detached) throw error;
+			}),
+		);
+	});
+	browserSession.on('sessiondetached', session => {
+		targets.delete(session);
+		workerSessions.delete(session);
+	});
+	browserSession.on('Fetch.requestPaused', event => {
+		const target = targets.values().find(info => info.targetId === event.frameId);
+		onRequest(target?.browserContextId, browserSession, event).catch(error =>
+			console.error(error),
+		);
+	});
+	await browserSession.send('Fetch.enable', {
+		patterns: [{ urlPattern: 'https://cxl-tester/*' }],
+	});
+	await browserSession.send('Target.setAutoAttach', {
+		autoAttach: true,
+		waitForDebuggerOnStart: true,
+		flatten: true,
+		filter: [{ type: TargetType.SERVICE_WORKER }, { type: TargetType.SHARED_WORKER }],
+	});
 	async function drain() {
-		browser.off('targetcreated', onTarget);
 		while (pending.size) await Promise.all(pending);
 	}
 	async function collect() {
 		await Promise.all(
-			[...serviceWorkers.keys()].map(worker => sampleWorker(worker, true)),
+			[...workerSessions.keys()].map(worker => sampleWorker(worker, true)),
 		);
 		return snapshots;
 	}
 	async function snapshot(page: Page, session: CDPSession) {
 		const result = await collectCoverage(session);
 		snapshots.push(...result);
-		for (const [worker, contextId] of serviceWorkers)
+		for (const [worker, contextId] of workerSessions)
 			if (!page.browserContext().id || contextId === page.browserContext().id)
 				await sampleWorker(worker);
-		for (const [target, worker] of workerSessions)
-			if (worker && target.browserContext() === page.browserContext() && coverageSessions?.includes(worker))
-				await sampleWorker(worker);
 	}
-	return { startSharedWorkers, drain, collect, snapshot };
+	return { drain, collect, snapshot };
 }
 
 async function mjsRunner(page: Page, app: SpecRunner, entry: string) {

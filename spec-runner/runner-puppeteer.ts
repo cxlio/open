@@ -8,8 +8,10 @@ import type {
 } from 'puppeteer';
 import * as puppeteer from 'puppeteer';
 import { spawn, type ChildProcess } from 'child_process';
-import { readFile, writeFile, mkdir, mkdtemp, rm } from 'fs/promises';
-import { basename, resolve, relative, join, extname } from 'path';
+import { randomUUID } from 'crypto';
+import { lstatSync, readdirSync, realpathSync } from 'fs';
+import { readFile, writeFile, mkdir, mkdtemp, rename, rm } from 'fs/promises';
+import { basename, dirname, isAbsolute, resolve, relative, join, extname, sep } from 'path';
 import { tmpdir } from 'os';
 import { resolveImport } from './resolve.js';
 import {
@@ -376,7 +378,7 @@ interface FigureDeadlines {
 
 interface PagePool {
 	results: JsonResult[];
-	outputs?: Set<string>;
+	outputs?: Map<string, Set<string>>;
 	figureDeadlines?: FigureDeadlines;
 	next(): [number, string] | undefined;
 	snapshot(page: Page, session: CDPSession): Promise<void>;
@@ -629,7 +631,7 @@ async function runPages(
 	const start = performance.now();
 	const count = Math.min(entries.length, concurrency);
 	const results: JsonResult[] = [];
-	const outputs = entries.length > 1 ? new Set<string>() : undefined;
+	const outputs = entries.length > 1 ? new Map<string, Set<string>>() : undefined;
 	const cleanup: (() => Promise<void>)[] = [];
 	const servers = new Map<string | undefined, ReturnType<typeof virtualFileServer>>();
 	const jobs = entries.entries();
@@ -1152,41 +1154,118 @@ async function screenshot(
 	return buffer;
 }
 
+function canonicalRoot(path: string): string {
+	if (lstatSync(path, { throwIfNoEntry: false })) return realpathSync(path);
+	return join(canonicalRoot(dirname(path)), basename(path));
+}
+
+function referencePath(root: string, name: string) {
+	const parts = name.split(/[\\/]/);
+	if (parts.includes('..')) throw Error('Unsafe figure path: ' + name);
+	let path = root;
+	for (const part of join(name + '.png').split(sep)) {
+		path = join(path, part);
+		if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink())
+			throw Error('Unsafe figure symlink: ' + path);
+	}
+	return path;
+}
+
+function caseSensitiveDestination(path: string) {
+	let dir = dirname(path);
+	while (!lstatSync(dir, { throwIfNoEntry: false })) dir = dirname(dir);
+	const name = readdirSync(dir).find(entry => /[a-z]/i.test(entry));
+	if (!name) return false;
+	const variant = name.replace(/[a-z]/i, c => c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase());
+	const entry = lstatSync(join(dir, name));
+	const alias = lstatSync(join(dir, variant), { throwIfNoEntry: false });
+	return alias?.ino !== entry.ino || alias.dev !== entry.dev;
+}
+
+function outsideRoot(root: string, path: string) {
+	const fromRoot = relative(root.normalize().toLowerCase(), path.normalize().toLowerCase());
+	return fromRoot === '..' || fromRoot.startsWith('..' + sep) || isAbsolute(fromRoot);
+}
+
+async function saveActual(root: string, name: string, buffer: Uint8Array) {
+	const preferred = join('spec', name + '.png');
+	for (const file of [preferred, join('spec-actual', randomUUID() + '.png')]) {
+		const folder = dirname(file);
+		if (dirname(folder) !== '.') continue;
+		const existing = lstatSync(folder, { throwIfNoEntry: false });
+		if (existing && !existing.isDirectory()) continue;
+		const dir = canonicalRoot(resolve(folder));
+		if (!outsideRoot(root, dir) || !outsideRoot(dir, root)) continue;
+		await mkdir(folder, { recursive: true });
+		try {
+			await writeFile(file, buffer, { flag: 'wx' });
+			return file;
+		} catch (error) {
+			if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
+		}
+	}
+	throw Error('Cannot isolate screenshots from ' + root);
+}
+
+async function approveFigure(path: string, buffer: Uint8Array) {
+	await mkdir(dirname(path), { recursive: true });
+	const temp = join(dirname(path), randomUUID() + '.tmp');
+	await writeFile(temp, buffer, { flag: 'wx' });
+	try {
+		await rename(temp, path);
+	} finally {
+		await rm(temp, { force: true });
+	}
+}
+
 async function handleFigureRequest(
 	page: Page,
 	data: FigureData,
 	app: SpecRunner,
 	signal: AbortSignal,
 	waitForReady: (signal: AbortSignal) => Promise<void>,
-	outputs?: Set<string>,
+	outputs?: Map<string, Set<string>>,
 ): Promise<Result> {
 	const { name, domId, html } = data;
-	const baseline = (data.baseline = join(
-		app.baselinePath ?? 'spec',
-		`${name}.png`,
-	));
-	const filename = (data.actual = join('spec', `${name}.png`));
+	const root = app.baselinePath === undefined ? undefined : canonicalRoot(resolve(app.baselinePath));
+	const baseline = root ? referencePath(root, name) : join('spec', name + '.png');
+	data.baseline = baseline;
 	if (outputs) {
-		const path = resolve(filename);
-		if (outputs.has(path))
+		const path = resolve(baseline);
+		const folded = path.normalize().toLowerCase();
+		const targets = outputs.get(folded);
+		if (!targets) outputs.set(folded, new Set([path]));
+		else if (targets.has(path) || !caseSensitiveDestination(path))
 			return { success: false, failureMessage: 'Duplicate figure output: ' + path };
-		outputs.add(path);
+		else targets.add(path);
 	}
-	const [original, buffer] = await Promise.all([
-		readFile(baseline).catch(() => undefined),
-		screenshot(page, domId, html, signal, waitForReady),
-	]);
-
+	const buffer = await screenshot(page, domId, html, signal, waitForReady);
 	signal.throwIfAborted();
-	await mkdir('spec').catch(() => false);
-	await writeFile(filename, buffer);
-	app.onGeneratedFile?.(filename);
-
-	if ((!original || app.updateBaselines) && app.baselinePath) {
-		await mkdir(app.baselinePath).catch(() => false);
+	if (root) data.actual = await saveActual(root, name, buffer);
+	else {
+		data.actual = baseline;
+		await mkdir('spec', { recursive: true });
 		await writeFile(baseline, buffer);
+	}
+	app.onGeneratedFile?.(data.actual);
+
+	if (root && app.updateBaselines) {
+		await approveFigure(baseline, buffer);
 		app.onGeneratedFile?.(baseline);
-	} else if (original && app.baselinePath) {
+	} else if (root) {
+		let original: Buffer;
+		try {
+			original = await readFile(baseline);
+		} catch (error) {
+			const hint = error instanceof Error && 'code' in error && error.code === 'ENOENT'
+				? ' Use --updateBaselines to approve this screenshot.'
+				: '';
+			return {
+				success: false,
+				failureMessage: `Cannot read baseline for ${name} at ${baseline}: ${error}.${hint}`,
+				data,
+			};
+		}
 		const [oPng, newPng] = await Promise.all([
 			parsePNG(original),
 			parsePNG(buffer),
@@ -1280,7 +1359,9 @@ export default async function runPuppeteer(app: SpecRunner, figureDeadlines?: Fi
 			coverageRoot: app.vfsRoot ?? '.',
 			expectedCoverageFiles: app.expectedCoverageFiles,
 		});
+		const documentDir = dirname(resolve(app.documentPath ?? 'test-report.html'));
 		await writeSpecificationDocument(app.documentPath, suite, {
+			imagePath: path => relative(documentDir, path).split(sep).map(encodeURIComponent).join('/'),
 			baselinePath: app.baselinePath,
 		});
 		if (app.documentPath) app.onGeneratedFile?.(app.documentPath);

@@ -16,7 +16,9 @@ import {
 	renderSpecificationDocument,
 	specificationCss,
 } from './specification.js';
-import { mkdtemp, readFile, rm, writeFile } from 'fs/promises';
+import { createHash } from 'crypto';
+import { PNG } from 'pngjs';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'fs/promises';
 import { existsSync } from 'fs';
 import { execFile, type ChildProcess } from 'child_process';
 import { channel } from 'node:diagnostics_channel';
@@ -24,7 +26,7 @@ import { once } from 'node:events';
 import { setImmediate as nextTurn, setTimeout as delay } from 'node:timers/promises';
 import { createServer } from 'http';
 import { tmpdir } from 'os';
-import { basename, join } from 'path';
+import { basename, join, resolve } from 'path';
 import { promisify } from 'node:util';
 
 function registerCrashingService(manager: ProxyManager, args: string[]) {
@@ -76,6 +78,7 @@ function runFailingCli(
 	nodeFlags: string[] = [],
 	env: NodeJS.ProcessEnv = process.env,
 	timeout?: number,
+	cwd = import.meta.dirname,
 ) {
 	return new Promise<{ stdout: string; stderr: string; code?: string | number }>(resolve => {
 		execFile(
@@ -87,7 +90,7 @@ function runFailingCli(
 				join(import.meta.dirname, 'index.js'),
 				...args,
 			],
-			{ cwd: import.meta.dirname, env, timeout, killSignal: 'SIGKILL' },
+			{ cwd, env, timeout, killSignal: 'SIGKILL' },
 			(error, stdout, stderr) => resolve({ stdout, stderr, code: error?.code ?? undefined }),
 		);
 	});
@@ -249,6 +252,191 @@ export default spec('nested', s => s.test('value', t => t.equal(value, 42)));`);
 			a.equalValues(report.coverage?.map(file => file.url), ['lib.js']);
 		} finally {
 			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	async function figureCli(a: TestApi, root: string) {
+		const dir = await mkdtemp(join(import.meta.dirname, 'baseline-'));
+		const path = (...parts: string[]) => join(dir, ...parts);
+		await mkdir(path('reports'));
+		async function entry(file: string, name: string, color: string) {
+			await writeFile(path(file), `import { spec } from '../../spec/index.js';
+export default spec('suite', s => {
+	s.figure('${name}', '<div style="height:16px;background:${color}"></div>');
+});`);
+		}
+		async function snapshot() {
+			if (!existsSync(path(root))) return [];
+			const files = await readdir(path(root), { recursive: true, withFileTypes: true });
+			return Promise.all(files.filter(f => f.name.endsWith('.png')).map(async f => {
+				const file = join(f.parentPath, f.name);
+				return [file, f.isFile() ? createHash('sha256').update(await readFile(file)).digest('hex') : 'link or directory'];
+			}));
+		}
+		async function check(success: boolean, update = false, parallel = false) {
+			const before = await snapshot();
+			const { code, stdout, stderr } = await runFailingCli([
+				'./a.js', ...(parallel ? ['./b.js'] : []), '--vfsRoot', '../..',
+				'--ignoreCoverage', '--documentPath', 'reports/result.html',
+				...(root ? ['--baselinePath', root] : []),
+				...(update ? ['--updateBaselines'] : []),
+			], [], process.env, 10000, dir);
+			a.equal(code, success ? undefined : 1, stdout + stderr);
+			if (root && !update) {
+				a.equalValues(await snapshot(), before);
+				const report: Report = JSON.parse(await readFile(path('test-report.json'), 'utf8'));
+				const suites = parallel ? report.testReport.tests : [report.testReport];
+				for (const suite of suites) {
+					const data = suite.tests[0]?.results[0]?.data;
+					if (data?.type !== 'figure' || !data.actual || !data.baseline) continue;
+					const actual = await stat(resolve(dir, data.actual));
+					a.equal(actual.nlink, 1);
+					if (existsSync(resolve(dir, data.baseline))) {
+						const baseline = await stat(resolve(dir, data.baseline));
+						a.ok(actual.ino !== baseline.ino || actual.dev !== baseline.dev);
+					}
+				}
+			}
+			return stdout + stderr;
+		}
+		return { path, entry, check, clean: () => rm(dir, { recursive: true, force: true }) };
+	}
+
+	for (const root of ['refs', './spec', 'alias'])
+		s.test('figure baseline approval ' + root, async a => {
+			const { path, entry, check, clean } = await figureCli(a, root);
+			try {
+				if (root === 'alias') {
+					await mkdir(path('spec'));
+					await symlink('spec', path(root));
+				}
+				await entry('a.js', 'sample', 'red');
+				const missing = await check(false);
+				if (root === 'refs') a.equal(await pixel(path('spec/sample.png')), 'ff0000');
+				a.ok(missing.includes('sample.png') && missing.includes('ENOENT') && missing.includes('--updateBaselines'));
+				await check(true, true);
+				await check(true);
+				await entry('a.js', 'sample', 'blue');
+				await check(false);
+				await check(false);
+				await check(true, true);
+				await check(true);
+			} finally {
+				await clean();
+			}
+		});
+
+	s.test('figure baseline read errors', async a => {
+		const { path, entry, check, clean } = await figureCli(a, 'refs');
+		try {
+			await entry('a.js', 'sample', 'red');
+			await check(true, true);
+			const file = path('refs/sample.png');
+			await rename(file, path('saved'));
+			await mkdir(file);
+			const error = await check(false);
+			a.ok(error.includes('refs/sample.png') && error.includes('EISDIR'));
+			await rm(file, { recursive: true });
+			await rename(path('saved'), file);
+			await check(true);
+		} finally {
+			await clean();
+		}
+	});
+
+	async function pixel(file: string) {
+		const png = PNG.sync.read(await readFile(file));
+		return png.data.subarray(0, 3).toString('hex');
+	}
+
+	s.test('figure baseline capture only', async a => {
+		const { path, entry, check, clean } = await figureCli(a, '');
+		try {
+			await entry('a.js', 'sample', 'red');
+			await check(true);
+			a.equal(await pixel(path('spec/sample.png')), 'ff0000');
+		} finally {
+			await clean();
+		}
+	});
+
+	s.test('figure baseline parallel evidence', async a => {
+		const { path, entry, check, clean } = await figureCli(a, 'refs');
+		try {
+			await entry('a.js', 'first', 'red');
+			await entry('b.js', 'second', 'blue');
+			await check(true, true, true);
+			await mkdir(path('spec'), { recursive: true });
+			await rm(path('spec/first.png'), { force: true });
+			await symlink('../refs/second.png', path('spec/first.png'));
+			await entry('a.js', 'first', 'lime');
+			await entry('b.js', 'second', 'yellow');
+			await check(false, false, true);
+			const report: Report = JSON.parse(await readFile(path('test-report.json'), 'utf8'));
+			const html = await readFile(path('reports/result.html'), 'utf8');
+			const images = [...html.matchAll(/<img src="([^"]+)"/g)];
+			a.equal(images.length, 4);
+			const expected = ['00ff00', 'ff0000', 'ffff00', '0000ff'];
+			const files = report.testReport.tests.flatMap(suite => {
+				const data = suite.tests[0]?.results[0]?.data;
+				if (data?.type !== 'figure' || !data.actual || !data.baseline) throw Error('Missing evidence');
+				return [resolve(path(), data.actual), resolve(path(), data.baseline)];
+			});
+			a.equalValues(await Promise.all(files.map(pixel)), expected);
+			a.equalValues(await Promise.all(images.map(m => pixel(resolve(path('reports'), m[1] ?? '')))), expected);
+			await entry('b.js', '/first', 'blue');
+			a.ok((await check(false, false, true)).includes('Duplicate figure output'));
+		} finally {
+			await clean();
+		}
+	});
+
+	s.test('figure baseline case variants follow filesystem identity', async a => {
+		const { path, entry, check, clean } = await figureCli(a, 'refs');
+		try {
+			await entry('a.js', 'Save', 'red');
+			await entry('b.js', 'save', 'blue');
+			await mkdir(path('refs'));
+			await writeFile(path('refs/probe'), '');
+			const distinct = !existsSync(path('refs/PROBE'));
+			const output = await check(distinct, true, true);
+			if (distinct) {
+				a.equal(await pixel(path('refs/Save.png')), 'ff0000');
+				a.equal(await pixel(path('refs/save.png')), '0000ff');
+			} else a.ok(output.includes('Duplicate figure output'));
+		} finally {
+			await clean();
+		}
+	});
+
+	s.test('figure baseline rejects ambiguous case in an empty destination', async a => {
+		const { path, entry, check, clean } = await figureCli(a, 'refs');
+		try {
+			await mkdir(path('refs'));
+			await entry('a.js', 'Save', 'red');
+			await entry('b.js', 'save', 'blue');
+			a.ok((await check(false, false, true)).includes('Duplicate figure output'));
+		} finally {
+			await clean();
+		}
+	});
+
+	s.test('figure baseline rejects escapes', async a => {
+		const { path, entry, check, clean } = await figureCli(a, 'refs');
+		try {
+			await mkdir(path('refs'));
+			await symlink('..', path('refs/out'));
+			await writeFile(path('existing.png'), 'protected');
+			await symlink('../existing.png', path('refs/link.png'));
+			for (const name of ['../external', 'out/external', 'link']) {
+				await entry('a.js', name, 'red');
+				await check(false);
+				await check(false, true);
+				a.ok(!existsSync(path('external.png')));
+				a.equal(await readFile(path('existing.png'), 'utf8'), 'protected');
+			}
+		} finally {
+			await clean();
 		}
 	});
 

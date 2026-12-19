@@ -131,10 +131,12 @@ function renderResult(result: Result) {
 	return `<div class="${result.success ? 'success' : 'failure'}">${escapeSpecificationHtml(message ?? '')}${stack}</div>`;
 }
 
-function renderScreenshot(result: Result, baselinePath: string) {
+function renderScreenshot(result: Result, options: SpecificationDocumentOptions) {
 	const data = result.data;
 	if (data?.type !== 'figure') return '';
-	const { actual, baseline } = specificationFigureSources(data, baselinePath);
+	const sources = specificationFigureSources(data, options.baselinePath);
+	const actual = options.imagePath?.(sources.actual) ?? sources.actual;
+	const baseline = options.imagePath?.(sources.baseline) ?? sources.baseline;
 	const status = result.success ? result.message : result.failureMessage;
 	const image = result.success
 		? `<img class="screenshot-passing-image" src="${escapeSpecificationHtml(actual)}" alt="${escapeSpecificationHtml(`${data.name} screenshot`)}">`
@@ -151,7 +153,7 @@ function renderScreenshot(result: Result, baselinePath: string) {
 function renderTest(
 	test: JsonResult,
 	depth: number,
-	baselinePath: string,
+	options: SpecificationDocumentOptions,
 	parentLevel?: number,
 ): string {
 	if (test.skipped) return '';
@@ -168,19 +170,20 @@ function renderTest(
 			})();
 	const figures = results.filter(result => result.data?.type === 'figure');
 	const evidence = figures.length
-		? `<ol class="specification-evidence">${figures.map(result => `<li>${renderScreenshot(result, baselinePath)}</li>`).join('')}</ol>`
+		? `<ol class="specification-evidence">${figures.map(result => `<li>${renderScreenshot(result, options)}</li>`).join('')}</ol>`
 		: '';
 	const assertions = results.filter(result => result.data?.type !== 'figure');
 	const assertionFailures = assertions.filter(result => !result.success).length;
 	const assertionList = assertions.length
 		? `<details class="specification-assertions"${assertionFailures ? ' open' : ''}><summary>${specificationCount(assertions.length, 'assertion')}${assertionFailures ? ` · ${specificationCount(assertionFailures, 'failure')}` : ''}</summary><ol class="specification-evidence">${assertions.map(result => `<li>${renderResult(result)}</li>`).join('')}</ol></details>`
 		: '';
-	return `<section class="${depth === 0 ? 'specification-root' : 'specification-section'}">${title}${evidence}${assertionList}${children.map(child => renderTest(child, depth + 1, baselinePath, test.level)).join('')}</section>`;
+	return `<section class="${depth === 0 ? 'specification-root' : 'specification-section'}">${title}${evidence}${assertionList}${children.map(child => renderTest(child, depth + 1, options, test.level)).join('')}</section>`;
 }
 
 export interface SpecificationDocumentOptions {
 	baselinePath?: string;
 	uiModule?: string;
+	imagePath?: (path: string) => string;
 }
 
 export function renderSpecificationDocument(
@@ -203,7 +206,7 @@ export function renderSpecificationDocument(
 		: summarizeSpecification(test);
 	const uiModule = options.uiModule ??
 		'https://cdn.jsdelivr.net/npm/@cxl/ui@6.0.0/index.js';
-	const content = renderTest(renderedTest, 0, options.baselinePath ?? 'spec');
+	const content = renderTest(renderedTest, 0, options);
 	return `<!doctype html>
 <html lang="en">
 <head>

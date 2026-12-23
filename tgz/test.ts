@@ -48,6 +48,37 @@ export default spec('tgz', it => {
 			'H4sIAAAAAAAC/+3UQQrCMBBA0TlKTtBO2nSy9QC5RBciUkhBK3h8KQVxU6iL6CL/bRKGQBbhp2mb9pTmfEnXPEkZutlb1Uf/3m/zGIcgLskPPO7LeHNOKjX+iaCa91+jthB2+1ftPv6CXrRXG0yc0n9x80QDNcvn51L6ju/6X8+Z+Y7+6R8AAAAAAAAAAAAAcNQLCAjsGgAoAAA=',
 		);
 
+	const chunksOf = (tar: Uint8Array, size: number) =>
+		new ReadableStream<Uint8Array>({
+			start(controller) {
+				for (let i = 0; i < tar.length; i += size)
+					controller.enqueue(tar.subarray(i, i + size));
+				controller.close();
+			},
+		});
+
+	for (const end of [1537, 2561, 3071]) {
+		it.should(`reject a truncated file at byte ${end}`, async a => {
+			const tar = (await asciiTar()).slice(0, end);
+			for (const extract of [
+				() => untar(tar),
+				() => untarStream(chunksOf(tar, 100)),
+				() => tgz(chunksOf(tar, 100).pipeThrough(new CompressionStream('gzip'))),
+			]) {
+				const error = await extract().catch((e: unknown) => e);
+				a.ok(error instanceof Error && error.message === 'Truncated file');
+			}
+		});
+	}
+
+	it.should('accept EOF immediately after file padding', async a => {
+		const files = await untar((await asciiTar()).slice(0, 3072));
+		a.equalValues(
+			files.map(f => [f.path, decode(f.content)]),
+			[['a'.repeat(120), 'ok'], ['next', 'ok']],
+		);
+	});
+
 	for (const { name, archive, chunks } of [
 		{
 			name: 'a'.repeat(120),
@@ -66,15 +97,7 @@ export default spec('tgz', it => {
 		it.should(`preserve GNU long names across ${chunks.join(', ')} byte chunks`, async a => {
 			const tar = await archive();
 			for (const size of [tar.length, ...chunks]) {
-				const files = await untarStream(
-					new ReadableStream<Uint8Array>({
-						start(controller) {
-							for (let i = 0; i < tar.length; i += size)
-								controller.enqueue(tar.subarray(i, i + size));
-							controller.close();
-						},
-					}),
-				);
+				const files = await untarStream(chunksOf(tar, size));
 				a.equalValues(
 					files.map(f => [f.path, decode(f.content), f.lastModified.getTime()]),
 					[[name, 'ok', 123], ['next', 'ok', 124]],

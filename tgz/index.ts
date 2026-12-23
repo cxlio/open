@@ -113,6 +113,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 		next(buffer);
 	}
 	if (header === 'L') throw new Error('Truncated GNU long name');
+	if (header) throw new Error('Truncated file');
 	return result;
 }
 

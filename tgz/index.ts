@@ -56,7 +56,7 @@ export function untar(buffer: Uint8Array) {
 */
 export async function untarStream(stream: ReadableStream<Uint8Array>) {
 	const result: Output[] = [];
-	let header: Header | undefined;
+	let header: Header | 'L' | undefined;
 	let expected = 512;
 	let size = 0;
 	let leftover: Uint8Array | undefined;
@@ -64,12 +64,12 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 
 	function next(buffer: Uint8Array) {
 		if (header) {
-			if (buffer.length <= expected) {
+			if (buffer.length < expected) {
 				leftover = buffer;
 				return;
 			}
-			const content = buffer.slice(0, size);
-			result.push({ ...header, content });
+			if (header === 'L') longName = string(buffer, 0, size);
+			else result.push({ ...header, content: buffer.slice(0, size) });
 			header = undefined;
 			return next(buffer.slice(expected));
 		}
@@ -91,15 +91,13 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 			const lastModified = new Date(parseInt(string(buffer, 136, 12), 8));
 			const type = string(buffer, 156, 1);
 
-			// Normal File
-			if (type === '0' || type === '\x00' || type === '') {
+			if (type === 'L') header = 'L';
+			else if (type === '0' || type === '')
 				header = { path, lastModified };
+
+			if (header) {
 				expected = pad512(size);
 				return next(buffer.slice(512));
-			} else if (type === 'L') {
-				// Long File Name
-				longName = string(buffer, 512, size);
-				return next(buffer.slice(512 + pad512(size)));
 			}
 		}
 
@@ -111,8 +109,10 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 		const { done, value } = await reader.read();
 		if (done) break;
 		const buffer = leftover ? concat(leftover, value) : value;
+		leftover = undefined;
 		next(buffer);
 	}
+	if (header === 'L') throw new Error('Truncated GNU long name');
 	return result;
 }
 

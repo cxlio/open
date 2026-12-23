@@ -37,6 +37,58 @@ export default spec('tgz', it => {
 		a.equal(files[0]?.content && decode(files[0].content), '123\n');
 	});
 
+	const longNameTar = async (data: string) => {
+		const compressed = await blob(`data:application/gzip;base64,${data}`);
+		const stream = compressed.pipeThrough(new DecompressionStream('gzip'));
+		return new Uint8Array(await new Response(stream).arrayBuffer());
+	};
+
+	const asciiTar = () =>
+		longNameTar(
+			'H4sIAAAAAAAC/+3UQQrCMBBA0TlKTtBO2nSy9QC5RBciUkhBK3h8KQVxU6iL6CL/bRKGQBbhp2mb9pTmfEnXPEkZutlb1Uf/3m/zGIcgLskPPO7LeHNOKjX+iaCa91+jthB2+1ftPv6CXrRXG0yc0n9x80QDNcvn51L6ju/6X8+Z+Y7+6R8AAAAAAAAAAAAAcNQLCAjsGgAoAAA=',
+		);
+
+	for (const { name, archive, chunks } of [
+		{
+			name: 'a'.repeat(120),
+			archive: asciiTar,
+			chunks: [100, 512, 560],
+		},
+		{
+			name: 'a'.repeat(120) + 'é',
+			archive: () =>
+				longNameTar(
+					'H4sIAAAAAAAC/+3UTQrCMBBA4TlKTtBOf5xsPUAu0YUUKaSgFbyS5/BiEgqCi4JdRBd53yZhCGQRXqq6qo9hjmM4x0ny0NXWqo3v3vt17v3BxAX5gdt1GS7OSaGGP3k+BIW8f4ra+n6zf9X28y/o1FL/Sv/ZzRMNlCye7kvuO/b1n86ZNS390z8AAAAAAAAAAAAA4FsvSkX9kgAoAAA=',
+				),
+			chunks: [512 + 121, 768],
+		},
+	]) {
+		it.should(`preserve GNU long names across ${chunks.join(', ')} byte chunks`, async a => {
+			const tar = await archive();
+			for (const size of [tar.length, ...chunks]) {
+				const files = await untarStream(
+					new ReadableStream<Uint8Array>({
+						start(controller) {
+							for (let i = 0; i < tar.length; i += size)
+								controller.enqueue(tar.subarray(i, i + size));
+							controller.close();
+						},
+					}),
+				);
+				a.equalValues(
+					files.map(f => [f.path, decode(f.content), f.lastModified.getTime()]),
+					[[name, 'ok', 123], ['next', 'ok', 124]],
+				);
+			}
+		});
+	}
+
+	it.should('reject a truncated GNU long name', async a => {
+		const tar = await asciiTar();
+		const error = await untar(tar.slice(0, 550)).catch((e: unknown) => e);
+		a.ok(error instanceof Error);
+	});
+
 	it.should('load long filenames', async a => {
 		const tar = await blob(
 			`data:application/octet-stream;base64,H4sIAAAAAAAAA+3U0U6DMBQG4D4KTwAttODuHIKbGcwBE+fuEBQZCKMOYT6928USMeoSE6bT892cizbpSf/2iBLqHN7QMN5WorFW3UGEapQoCmaUIEyIqipIYN23hlD1tAq4IKA4CfIw4Fnxyb5960dKlETp1Cry2ErytKMztgGrlO7yfl+xrLDWW9jmjzf5Wx3107LLnxfF6qt9+9aPlCidyHOm1UVEGiMY9PV5pb5EtZ4PZgUd3K39sIqLkrhmup4afuM2y3T6PPQbPrLNyHG8YFotDKe6WTt8Yrieq/dDV186/Pn8ehGkTol55I5Jzzwb6w+2PXI807Z1K8NWbVzWIWMzT59cJbMLnmaa/1hmt5aGh4tSFlfNX7zuX+cQ+b/5/x/PfyK35/+magwJ+BAX8M/nP+U0mcQ9lt3/dCcAAAAAAAAAAAAAAAAAAAAAAAAA+K5Xc8c/hAAoAAA=`,

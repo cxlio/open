@@ -82,18 +82,26 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 		if (path) {
 			size = parseInt(string(buffer, 124, 12), 8);
 			if (isNaN(size)) throw new Error('Invalid entry content size');
+			const type = string(buffer, 156, 1);
+			const regular = type === '0' || type === '';
 			if (longName) {
 				path = longName;
 				longName = undefined;
+			} else if (
+				regular &&
+				buffer[345] &&
+				string(buffer, 257, 6) === 'ustar' &&
+				string(buffer, 263, 2) === '00'
+			) {
+				const prefix = string(buffer, 345, 155);
+				if (prefix) path = prefix + '/' + path;
 			}
 			if (path.includes('..')) throw new Error(`Invalid path: ${path}`);
 
 			const lastModified = new Date(parseInt(string(buffer, 136, 12), 8));
-			const type = string(buffer, 156, 1);
 
 			if (type === 'L') header = 'L';
-			else if (type === '0' || type === '')
-				header = { path, lastModified };
+			else if (regular) header = { path, lastModified };
 
 			if (header) {
 				expected = pad512(size);

@@ -57,6 +57,58 @@ export default spec('tgz', it => {
 			},
 		});
 
+	const encoder = new TextEncoder();
+	const setPrefix = (header: Uint8Array, prefix: string) => {
+		header.set(encoder.encode('ustar\x0000'), 257);
+		header.set(encoder.encode(prefix), 345);
+	};
+
+	const configTar = (...prefixes: string[]) => {
+		const tar = new Uint8Array(1024 * (prefixes.length + 1));
+		prefixes.forEach((prefix, i) => {
+			const entry = tar.subarray(i * 1024);
+			entry.set(encoder.encode('config.json'));
+			entry.set(encoder.encode('00000000001'), 124);
+			entry.set(encoder.encode('00000000000'), 136);
+			entry[156] = 48;
+			setPrefix(entry, prefix);
+			entry[512] = 'abc'.charCodeAt(i);
+		});
+		return tar;
+	};
+
+	it.should('keep USTAR files with the same basename distinct', async a => {
+		const first = 'a'.repeat(100);
+		const second = 'b'.repeat(100);
+		const tar = configTar(first, second, '');
+		for (const files of [
+			await untar(tar),
+			await untarStream(chunksOf(tar, 137)),
+			await tgz(chunksOf(tar, 137).pipeThrough(new CompressionStream('gzip'))),
+		])
+			a.equalValues(
+				files.map(f => [f.path, decode(f.content)]),
+				[
+					[first + '/config.json', 'a'],
+					[second + '/config.json', 'b'],
+					['config.json', 'c'],
+				],
+			);
+	});
+
+	it.should('reject traversal in a USTAR prefix', async a => {
+		const error = await untar(configTar('dir/..')).catch((e: unknown) => e);
+		a.ok(error instanceof Error && error.message === 'Invalid path: dir/../config.json');
+	});
+
+	it.should('prefer GNU long names and ignore non-USTAR prefix bytes', async a => {
+		const tar = await asciiTar();
+		setPrefix(tar.subarray(1024), 'ignored');
+		tar.set(encoder.encode('ignored'), 2048 + 345);
+		const files = await untar(tar);
+		a.equalValues(files.map(f => f.path), ['a'.repeat(120), 'next']);
+	});
+
 	for (const end of [1537, 2561, 3071]) {
 		it.should(`reject a truncated file at byte ${end}`, async a => {
 			const tar = (await asciiTar()).slice(0, end);

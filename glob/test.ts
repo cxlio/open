@@ -63,6 +63,14 @@ export default spec('glob', s => {
 		isNotMatch(a, 'packages/.cache/index.ts', 'packages/*/index.ts');
 	});
 
+	s.test('double star with an extension requires a directory separator', a => {
+		for (const options of [undefined, { gitignore: true }]) {
+			isNotMatch(a, 'dist-old.js', 'dist/**.js', options);
+			isNotMatch(a, 'dist.js', 'dist/**.js', options);
+			isMatch(a, 'dist/main.js', 'dist/**.js', options);
+		}
+	});
+
 	s.test('terminal globstar respects directory boundaries', a => {
 		for (const options of [undefined, { gitignore: true }]) {
 			isNotMatch(a, 'dist-old/file', 'dist/**', options);

@@ -287,7 +287,13 @@ function globToRegexString(
 				}
 				return true;
 			case '/':
-				if (la === '*' && i > 0 && glob[i + 2] === '*' && glob[i + 3] !== '/')
+				if (
+					la === '*' &&
+					i > 0 &&
+					glob[i + 2] === '*' &&
+					glob[i + 3] !== '/' &&
+					glob[i + 3] !== '.'
+				)
 					reStr += i + 3 === len ? '(?:/|$)' : '/?';
 				else reStr += '/';
 				isStartOfPath = true;

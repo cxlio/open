@@ -123,7 +123,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 			}
 			if (path.includes('..')) throw new Error(`Invalid path: ${path}`);
 
-			const lastModified = new Date(parseInt(string(buffer, 136, 12), 8));
+			const lastModified = new Date(parseInt(string(buffer, 136, 12), 8) * 1000);
 
 			if (type === 'L' || type === 'x') header = type;
 			else if (regular) header = { path, lastModified };

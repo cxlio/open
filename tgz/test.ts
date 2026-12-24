@@ -77,6 +77,22 @@ export default spec('tgz', it => {
 		return tar;
 	};
 
+	it.should('preserve USTAR modification dates including epoch zero', async a => {
+		const tar = configTar('recent', 'epoch');
+		tar.set(encoder.encode((1704067200).toString(8)), 136);
+		const compressed = chunksOf(tar, 137).pipeThrough(new CompressionStream('gzip'));
+		const gzip = new Uint8Array(await new Response(compressed).arrayBuffer());
+		for (const files of [
+			await untar(tar),
+			await untarStream(chunksOf(tar, 137)),
+			await tgz(chunksOf(gzip, 17)),
+		])
+			a.equalValues(
+				files.map(f => f.lastModified.getTime()),
+				[Date.UTC(2024, 0, 1), 0],
+			);
+	});
+
 	const paxTar = (records: string) => {
 		const data = encoder.encode(records);
 		const offset = 512 + Math.ceil(data.length / 512) * 512;
@@ -204,7 +220,7 @@ export default spec('tgz', it => {
 				const files = await untarStream(chunksOf(tar, size));
 				a.equalValues(
 					files.map(f => [f.path, decode(f.content), f.lastModified.getTime()]),
-					[[name, 'ok', 123], ['next', 'ok', 124]],
+					[[name, 'ok', 123000], ['next', 'ok', 124000]],
 				);
 			}
 		});

@@ -361,7 +361,7 @@ function globToRegexString(
 		!!matchBase || (gitignore && !anchoredToRoot && !glob.includes('/'));
 
 	const prefix = effectiveMatchBase
-		? ''
+		? '(?:^|/)'
 		: anchoredToRoot
 		? '^'
 		: gitignore

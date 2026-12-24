@@ -6,7 +6,7 @@ A utility module for converting glob patterns into regular expressions. It suppo
 
 ## Project Details
 
--   Branch Version: [0.0.1](https://npmjs.com/package/@cxl/glob/v/0.0.1)
+-   Branch Version: [0.0.2](https://npmjs.com/package/@cxl/glob/v/0.0.2)
 -   License: GPL-3.0
 -   Documentation: [Link](https://cxlio.github.io/docs/@cxl/glob)
 -   Report Issues: [Github](https://github.com/cxlio/open/issues)

@@ -16,8 +16,13 @@ export default spec('glob', s => {
 			)} (${regex.source})`,
 		);
 	}
-	function isNotMatch(a: TestApi, term: string, glob: string | string[]) {
-		const regex = globToRegex(glob);
+	function isNotMatch(
+		a: TestApi,
+		term: string,
+		glob: string | string[],
+		op?: Options,
+	) {
+		const regex = globToRegex(glob, op);
 		a.ok(
 			!regex.test(term),
 			`"${term}" should not match glob ${JSON.stringify(glob)} (${
@@ -31,10 +36,27 @@ export default spec('glob', s => {
 		return list.filter(i => regex.test(i));
 	}
 
+	s.test('matchBase', a => {
+		const options = { matchBase: true };
+		isMatch(a, 'config.json', 'config.json', options);
+		isMatch(a, 'app/config.json', 'config.json', options);
+		isNotMatch(a, 'otherconfig.json', 'config.json', options);
+		isNotMatch(a, 'app/otherconfig.json', 'config.json', options);
+		isMatch(a, 'app/otherconfig.json', '*config.json', options);
+		isNotMatch(a, 'app/config.json', 'config.json');
+	});
+
 	s.test('gitignore', a => {
-		isMatch(a, 'dist', 'dist/', { gitignore: true });
-		isMatch(a, 'dist', '(dist/|node_modules)', { gitignore: true });
-		isMatch(a, 'node_modules', '(dist/|node_modules)', { gitignore: true });
+		const options = { gitignore: true };
+		isMatch(a, 'dist', 'dist/', options);
+		isMatch(a, 'dist/a', 'dist/', options);
+		isMatch(a, 'app/dist/a', 'dist/', options);
+		isNotMatch(a, 'notdist/a', 'dist/', options);
+		isNotMatch(a, 'app/notdist/a', 'dist/', options);
+		isMatch(a, 'dist/a', '/dist/', options);
+		isNotMatch(a, 'app/dist/a', '/dist/', options);
+		isMatch(a, 'dist', '(dist/|node_modules)', options);
+		isMatch(a, 'node_modules', '(dist/|node_modules)', options);
 	});
 
 	s.test('should return true when any of the patterns match', a => {

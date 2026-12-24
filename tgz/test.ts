@@ -106,6 +106,22 @@ export default spec('tgz', it => {
 		return tar;
 	};
 
+	const paxTar = (
+		records: string,
+		type = 'x',
+		files = configTar('first', 'second'),
+	) => {
+		const data = encoder.encode(records);
+		const offset = 512 + Math.ceil(data.length / 512) * 512;
+		const tar = new Uint8Array(offset + files.length);
+		tar.set(encoder.encode('PaxHeader'));
+		tar.set(encoder.encode(data.length.toString(8)), 124);
+		tar[156] = type.charCodeAt(0);
+		tar.set(data, 512);
+		tar.set(files, offset);
+		return tar;
+	};
+
 	for (const [name, extract] of [
 		['untar', untar],
 		['untarStream', (tar: Uint8Array) => untarStream(chunksOf(tar, 137))],
@@ -118,6 +134,29 @@ export default spec('tgz', it => {
 				const error = await extract(tar.slice(0, end)).catch((e: unknown) => e);
 				a.ok(error instanceof Error && error.message === 'Truncated tar header');
 			}
+		});
+
+		it.should(`require a member after local metadata with ${name}`, async a => {
+			const eof = new Uint8Array();
+			const global = paxTar('19 comment=release\n', 'g', eof);
+			const afterMarker = configTar('', 'later');
+			afterMarker.fill(0, 0, 1024);
+			for (const tar of [
+				paxTar('16 path=renamed\n', 'x', eof),
+				paxTar('19 comment=release\n', 'x', eof),
+				paxTar('name\0', 'L', eof),
+				paxTar('target\0', 'K', eof),
+				paxTar('name\0', 'L', paxTar('target\0', 'K', global)),
+				paxTar('16 path=renamed\n', 'x', afterMarker),
+			]) {
+				const error = await extract(tar).catch((e: unknown) => e);
+				a.ok(error instanceof Error && error.message === 'Truncated tar header');
+			}
+			a.equal((await extract(global)).length, 0);
+			const link = configTar('').slice(0, 512);
+			link[124 + 10] = 48;
+			link[156] = 50;
+			a.equal((await extract(paxTar('target\0', 'K', link))).length, 0);
 		});
 
 		it.should(`accept clean EOF and zero padding with ${name}`, async a => {
@@ -148,22 +187,6 @@ export default spec('tgz', it => {
 				[Date.UTC(2024, 0, 1), 0],
 			);
 	});
-
-	const paxTar = (
-		records: string,
-		type = 'x',
-		files = configTar('first', 'second'),
-	) => {
-		const data = encoder.encode(records);
-		const offset = 512 + Math.ceil(data.length / 512) * 512;
-		const tar = new Uint8Array(offset + files.length);
-		tar.set(encoder.encode('PaxHeader'));
-		tar.set(encoder.encode(data.length.toString(8)), 124);
-		tar[156] = type.charCodeAt(0);
-		tar.set(data, 512);
-		tar.set(files, offset);
-		return tar;
-	};
 
 	const globalComment = `613 comment=${'a'.repeat(600)}\n`;
 	for (const [comment, entries, firstPath] of [

@@ -89,6 +89,11 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 	let size = 0;
 	let leftover: Uint8Array | undefined;
 	let longName: string | undefined;
+	let needsMember = false;
+
+	function checkEnd(block?: Uint8Array) {
+		if (needsMember && !block?.subarray(0, 512).some(byte => byte !== 0)) throw new Error('Truncated tar header');
+	}
 
 	function consume(buffer: Uint8Array) {
 		while (buffer.length >= expected) {
@@ -124,10 +129,15 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 
 				const lastModified = new Date(parseInt(string(buffer, 136, 12), 8) * 1000);
 
-				if (isMetadata(type)) header = type;
-				else if (regular) header = { path, lastModified };
+				if (isMetadata(type)) {
+					header = type;
+					if (type !== 'g') needsMember = true;
+				} else {
+					needsMember = false;
+					if (regular) header = { path, lastModified };
+				}
 				if (header) expected = pad512(size);
-			}
+			} else checkEnd(buffer);
 			buffer = buffer.subarray(512);
 		}
 		leftover = buffer.length ? buffer : undefined;
@@ -143,6 +153,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 	if (header === 'K') throw new Error('Truncated GNU long link');
 	if (header === 'x' || header === 'g') throw new Error('Truncated PAX header');
 	if (header) throw new Error('Truncated file');
+	checkEnd();
 	if (leftover?.some(byte => byte !== 0)) throw new Error('Truncated tar header');
 	return result;
 }

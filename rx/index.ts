@@ -596,13 +596,15 @@ export function map<T, T2>(mapFn: (val: T) => T2) {
  *   reducing unnecessary updates to downstream subscribers.
  */
 export function select<T, T2>(mapFn: (val: T) => T2) {
-	let lastValue: T2 | typeof Undefined = Undefined;
-	return operatorNext<T, T2>(subscriber => (val: T) => {
-		const result = mapFn(val);
-		if (result !== lastValue) {
-			lastValue = result;
-			subscriber.next(result);
-		}
+	return operatorNext<T, T2>(subscriber => {
+		let lastValue: T2 | typeof Undefined = Undefined;
+		return (val: T) => {
+			const result = mapFn(val);
+			if (result !== lastValue) {
+				lastValue = result;
+				subscriber.next(result);
+			}
+		};
 	});
 }
 

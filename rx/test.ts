@@ -33,6 +33,7 @@ import takeSuite from './test/take.js';
 import publishLast from './test/publishLast.js';
 import finalizeSuite from './test/finalize.js';
 import zipSuite from './test/zip.js';
+import selectSuite from './test/select.js';
 import shareSuite from './test/share.js';
 import subjectSuite from './test/subject.js';
 import orderedSubjectSuite from './test/orderedSubject.js';
@@ -77,6 +78,7 @@ export default spec('rx', suite => {
 		debounceTimeSuite,
 		reduceSuite,
 		ignoreElementsSuite,
+		selectSuite,
 		shareSuite,
 		switchMapSuite,
 		takeSuite,

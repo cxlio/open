@@ -222,6 +222,33 @@ export default spec('tgz', it => {
 		a.ok(error instanceof Error && error.message === 'Invalid path: dir/../config.json');
 	});
 
+	const longLink = 'H4sIAAAAAAAC/+3WQQ6DIBCFYY7CCRRUYNt9vYQm2DRtNLH2/lUXTUO66QI09f82M4HlzAu0vhtGL6JSM1tVa52Fdbn96Jdzp6wVUokEno+pGaUUB9UmmD/2K8uz/FQP/aW+9reI+f+S+3fmtdNh/p0phTyT/+iajZC8fbjHi/0P73/Ql9oUWsgixSIePf/d5MfN52+CXbCuqPj//cv8AQAAAAAAAAAAAKTxAvoW8bkAKAAA';
+	for (const [length, archive] of [
+		[120, longLink],
+		[600, 'H4sIAAAAAAAC/+3WSw6CMBCA4R6lJ4AW+ti6l0tAAsZoIKl4f8HExDRuXLQ++L/NTNrlPDJdP0yhF0mphTPmHhdxXH+f8vXdK+eEVCKD62Vug5Rio7oM9cf3Ksqi3DXTeGiO4ynh/L+Y+0fUutbx/HurhNwz/8m1QAJs1t9wTrf237j/orzWttJCVjkadev7f5j78PH626gXnK8M9/+/1B8AAAAAAAAAAAD53AC4Cq38ACgAAA=='],
+	] as const) {
+		it.should(`skip GNU symlinks with a ${length}-byte target`, async a => {
+			const tar = await longNameTar(archive);
+			for (const files of [
+				await untar(tar),
+				await untarStream(chunksOf(tar, 137)),
+				await tgz(chunksOf(Buffer.from(archive, 'base64'), 137)),
+			])
+				a.equalValues(
+					files.map(f => [f.path, ...f.content]),
+					['before', 'after'].map(name => [name, ...encoder.encode(name)]),
+				);
+		});
+	}
+
+	it.should('reject incomplete GNU long link payloads and padding', async a => {
+		const tar = await longNameTar(longLink);
+		for (const end of [3 * 512 + 34, 4 * 512 - 1]) {
+			const error = await untarStream(chunksOf(tar.slice(0, end), 137)).catch((e: unknown) => e);
+			a.ok(error instanceof Error && error.message === 'Truncated GNU long link');
+		}
+	});
+
 	it.should('prefer GNU long names and ignore non-USTAR prefix bytes', async a => {
 		const tar = await asciiTar();
 		setPrefix(tar.subarray(1024), 'ignored');

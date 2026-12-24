@@ -209,6 +209,16 @@ export default spec('glob', s => {
 		isNotMatch(a, '/', '[!0-9]', options);
 	});
 
+	s.test('gitignore keeps repeated negated classes in one path segment', a => {
+		const options = { gitignore: true };
+		for (const pattern of ['rx/[!a]+.ts', 'rx/[^a]+.ts']) {
+			isMatch(a, 'rx/test.ts', pattern, options);
+			isNotMatch(a, 'rx/team.ts', pattern, options);
+			isNotMatch(a, 'rx/test/first.ts', pattern, options);
+		}
+		isMatch(a, 'rx/test.ts', 'rx/[a-z]+.ts', options);
+	});
+
 	s.test('gitignore treats ] after class negation as a literal member', a => {
 		const options = { gitignore: true };
 		for (const marker of ['!', '^']) {

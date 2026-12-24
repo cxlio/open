@@ -831,7 +831,13 @@ export function concatMap<T, T2>(project: (val: T) => ObservableInput<T2>) {
 		const run = (val: T) => {
 			active = true;
 			innerSignal = new Signal();
-			innerSubscription = from(project(val)).subscribe({
+			let input: ObservableInput<T2>;
+			try {
+				input = project(val);
+			} catch (error) {
+				return subscriber.error(error);
+			}
+			innerSubscription = from(input).subscribe({
 				next: subscriber.next,
 				error: subscriber.error,
 				complete: cleanUp,

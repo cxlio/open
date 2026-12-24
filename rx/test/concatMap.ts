@@ -1,7 +1,61 @@
+import { of, subject, type Subscription } from '../index.js';
 import { cold, expectLog } from './util.js';
 import { spec } from '@cxl/spec';
 
 export default spec('concatMap', it => {
+	for (const state of ['completed', 'open'])
+		it.should(`report a queued projection failure when the source is ${state}`, a => {
+			const outer = subject<number>();
+			const inner = subject<number>();
+			const failure = new Error('projection failed');
+			const projected: number[] = [];
+			const events: unknown[] = [];
+			let finalized = 0;
+			const source = state === 'open' ? outer : of(1, 2, 3);
+			const sub: Subscription & { closed?: boolean } = source
+				.finalize(() => finalized++)
+				.concatMap(n => {
+					projected.push(n);
+					if (n === 2) throw failure;
+					return inner;
+				})
+				.subscribe({
+					next: value => events.push(value),
+					error: error => events.push(error),
+					complete: () => events.push('complete'),
+				});
+
+			if (state === 'open') {
+				outer.next(1);
+				outer.next(2);
+				outer.next(3);
+			}
+			inner.next(10);
+			inner.complete();
+			outer.next(4);
+
+			a.ok(sub.closed);
+			a.equal(finalized, 1);
+			a.equal(projected.join(), '1,2');
+			a.equal(events.length, 2);
+			a.equal(events[0], 10);
+			a.equal(events[1], failure);
+		});
+
+	it.should('report an immediate projection failure', a => {
+		const failure = new Error('projection failed');
+		const errors: unknown[] = [];
+		const sub: Subscription & { closed?: boolean } = of(1, 2)
+			.concatMap(() => {
+				throw failure;
+			})
+			.subscribe({ error: error => errors.push(error) });
+
+		a.ok(sub.closed);
+		a.equal(errors.length, 1);
+		a.equal(errors[0], failure);
+	});
+
 	it.should('map and concat inner observables sequentially', a => {
 		const src = cold('-a-b-c-|');
 		const srcSubs = '^      !';

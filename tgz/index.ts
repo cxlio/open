@@ -16,10 +16,9 @@ function pad512(n: number) {
 	return n + (r && 512 - r);
 }
 
-function concat(a: Uint8Array, b: Uint8Array) {
-	const result = new Uint8Array(a.length + b.length);
-	result.set(a);
-	result.set(b, a.length);
+function copy(data: Uint8Array) {
+	const result = new Uint8Array(data.length);
+	result.set(data);
 	return result;
 }
 
@@ -94,7 +93,8 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 	let header: Header | 'L' | 'K' | 'x' | 'g' | undefined;
 	let expected = 512;
 	let size = 0;
-	let leftover: Uint8Array | undefined;
+	const fragments: Uint8Array[] = [];
+	let pending = 0;
 	let longName: string | undefined;
 	let paxSize: number | undefined;
 	let needsMember = false;
@@ -110,14 +110,17 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 		return value;
 	}
 
-	function consume(buffer: Uint8Array) {
+	function consume(buffer: Uint8Array, assembled?: Uint8Array) {
 		while (buffer.length >= expected) {
 			if (header) {
 				if (header === 'L') longName = string(buffer, 0, size);
 				else if (header === 'x')
 					({ path: longName, size: paxSize } = parsePax(buffer.subarray(0, size)));
 				else if (typeof header === 'object')
-					result.push({ ...header, content: buffer.slice(0, size) });
+					result.push({
+						...header,
+						content: assembled ?? copy(buffer.subarray(0, size)),
+					});
 				buffer = buffer.subarray(expected);
 				header = undefined;
 				expected = 512;
@@ -157,21 +160,46 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 			} else checkEnd(buffer);
 			buffer = buffer.subarray(512);
 		}
-		leftover = buffer.length ? buffer : undefined;
+		return buffer;
+	}
+
+	function save(fragment: Uint8Array) {
+		if (!fragment.length) return;
+		fragments.push(copy(fragment));
+		pending += fragment.length;
 	}
 
 	const reader = stream.getReader();
 	while (true) {
 		const { done, value } = await reader.read();
 		if (done) break;
-		consume(leftover ? concat(leftover, value) : value);
+		let buffer = value;
+		if (pending) {
+			const needed = expected - pending;
+			if (buffer.length < needed) {
+				save(buffer);
+				continue;
+			}
+			const joined = new Uint8Array(expected);
+			let offset = 0;
+			for (const fragment of fragments) {
+				joined.set(fragment, offset);
+				offset += fragment.length;
+			}
+			joined.set(buffer.subarray(0, needed), pending);
+			fragments.length = pending = 0;
+			consume(joined, header && size === expected ? joined : undefined);
+			buffer = buffer.subarray(needed);
+		}
+		save(consume(buffer));
 	}
 	if (header === 'L') throw new Error('Truncated GNU long name');
 	if (header === 'K') throw new Error('Truncated GNU long link');
 	if (header === 'x' || header === 'g') throw new Error('Truncated PAX header');
 	if (header) throw new Error('Truncated file');
 	checkEnd();
-	if (leftover?.some(byte => byte !== 0)) throw new Error('Truncated tar header');
+	if (fragments.some(part => part.some(byte => byte !== 0)))
+		throw new Error('Truncated tar header');
 	return result;
 }
 

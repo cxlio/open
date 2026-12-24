@@ -132,6 +132,83 @@ export default spec('tgz', it => {
 		return tar;
 	};
 
+	const binaryTar = (size: number) => {
+		const offset = 512 + Math.ceil(size / 512) * 512;
+		const sentinel = configTar('sentinel');
+		const tar = new Uint8Array(offset + sentinel.length);
+		tar.set(configTar('binary').subarray(0, 512));
+		tar.set(encoder.encode(size.toString(8).padStart(11, '0')), 124);
+		tar.set(encoder.encode((1704067200).toString(8)), 136);
+		for (let i = 0; i < size; i++) tar[512 + i] = i ^ (i >> 16);
+		tar.set(sentinel, offset);
+		return tar;
+	};
+
+	it.should('preserve a fragmented binary file and its successor', async a => {
+		const size = 4 * 1024 * 1024 + 37;
+		const tar = binaryTar(size);
+		const expected = await untar(tar);
+		const files = await untarStream(chunksOf(tar, 16381));
+		a.equal(files.length, 2);
+		for (const [i, file] of files.entries()) {
+			const reference = expected[i];
+			a.ok(reference);
+			if (!reference) continue;
+			a.equal(file.path, reference.path);
+			a.equal(file.lastModified.getTime(), reference.lastModified.getTime());
+			a.equal(file.content.length, reference.content.length);
+			a.ok(file.content.every((byte, j) => byte === reference.content[j]));
+		}
+		for (const end of [size >> 1, 512 + size]) {
+			const error = await untarStream(chunksOf(tar.subarray(0, end), 16384))
+				.catch((e: unknown) => e);
+			a.ok(error instanceof Error && error.message === 'Truncated file');
+		}
+	});
+
+	it.should('snapshot fragments before the producer reuses a buffer', async a => {
+		const tar = binaryTar(2048);
+		for (let i = 1; i <= 4; i++) tar.fill(i, i * 512, (i + 1) * 512);
+		const chunk = new Uint8Array(512);
+		let offset = 0;
+		const files = await untarStream(new ReadableStream({
+			pull(controller) {
+				chunk.set(tar.subarray(offset, offset + 512));
+				controller.enqueue(chunk);
+				offset += 512;
+				if (offset === tar.length) controller.close();
+			},
+		}, { highWaterMark: 0 }));
+		a.equal(files[0]?.content.length, 2048);
+		a.ok(files[0]?.content.every((byte, i) => byte === tar[512 + i]));
+	});
+
+	it.should('copy a body following a split header in a reused Buffer', async a => {
+		const tar = binaryTar(512);
+		const chunk = Buffer.alloc(768);
+		let offset = 0;
+		const files = await untarStream(new ReadableStream({
+			pull(controller) {
+				const part = tar.subarray(offset, offset + (offset ? 768 : 256));
+				chunk.set(part);
+				controller.enqueue(chunk.subarray(0, part.length));
+				offset += part.length;
+				if (offset === tar.length) controller.close();
+			},
+		}, { highWaterMark: 0 }));
+		a.equal(files[0]?.content.length, 512);
+		a.ok(files[0]?.content.every((byte, i) => byte === tar[512 + i]));
+	});
+
+	it.should('check all fragments of a partial header at EOF', async a => {
+		const tar = configTar('first').subarray(0, 1324);
+		const extract = () => untarStream(chunksOf(tar, 100));
+		a.equalValues((await extract()).map(f => f.path), ['first/config.json']);
+		tar[1024] = 1;
+		const error = await extract().catch((e: unknown) => e);
+		a.ok(error instanceof Error && error.message === 'Truncated tar header');
+	});
+
 	for (const [name, extract] of [
 		['untar', untar],
 		['untarStream', (tar: Uint8Array) => untarStream(chunksOf(tar, 137))],

@@ -143,6 +143,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 	if (header === 'K') throw new Error('Truncated GNU long link');
 	if (header === 'x' || header === 'g') throw new Error('Truncated PAX header');
 	if (header) throw new Error('Truncated file');
+	if (leftover?.some(byte => byte !== 0)) throw new Error('Truncated tar header');
 	return result;
 }
 

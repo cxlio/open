@@ -106,6 +106,33 @@ export default spec('tgz', it => {
 		return tar;
 	};
 
+	for (const [name, extract] of [
+		['untar', untar],
+		['untarStream', (tar: Uint8Array) => untarStream(chunksOf(tar, 137))],
+		['tgz', (tar: Uint8Array) =>
+			tgz(chunksOf(tar, 137).pipeThrough(new CompressionStream('gzip')))],
+	] as const) {
+		it.should(`reject incomplete entry headers with ${name}`, async a => {
+			const tar = configTar('first', 'second');
+			for (const end of [1, 1025, 1124, 1535]) {
+				const error = await extract(tar.slice(0, end)).catch((e: unknown) => e);
+				a.ok(error instanceof Error && error.message === 'Truncated tar header');
+			}
+		});
+
+		it.should(`accept clean EOF and zero padding with ${name}`, async a => {
+			const tar = configTar('first', 'second');
+			const expected = [['first/config.json', 97], ['second/config.json', 98]];
+			for (const [end, count] of [[0, 0], [1024, 1], [2048 + 100, 2], [tar.length, 2]] as const) {
+				const files = await extract(tar.slice(0, end));
+				a.equalValues(
+					files.map(f => [f.path, ...f.content]),
+					expected.slice(0, count),
+				);
+			}
+		});
+	}
+
 	it.should('preserve USTAR modification dates including epoch zero', async a => {
 		const tar = configTar('recent', 'epoch');
 		tar.set(encoder.encode((1704067200).toString(8)), 136);

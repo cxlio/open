@@ -196,6 +196,19 @@ export default spec('glob', s => {
 		isMatch(a, 'src/main.ts', '');
 	});
 
+	s.test('gitignore ignores slash-only lines', a => {
+		const options = { gitignore: true };
+		for (const pattern of ['/', '//', '///', '/   ']) {
+			isNotMatch(a, 'src/main.ts', pattern, options);
+			isNotMatch(a, '/', pattern, options);
+			const patterns = [pattern, 'dist/'];
+			isMatch(a, 'app/dist/main.js', patterns, options);
+			isNotMatch(a, 'src/main.ts', patterns, options);
+		}
+		isMatch(a, 'dist/main.js', '/dist/', options);
+		isNotMatch(a, 'app/dist/main.js', '/dist/', options);
+	});
+
 	s.test('an empty pattern list matches no paths', a => {
 		const patterns = ['src/a.ts', 'README.md'];
 		for (const options of [undefined, { gitignore: true }, { matchBase: true }]) {

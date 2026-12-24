@@ -22,7 +22,7 @@ function prepareGlob(glob: string, gitignore: boolean | undefined) {
 		return { glob, anchoredToRoot: false, dirOnly: false, matchesNothing: true };
 	while (glob.length > 0 && glob.endsWith(' ') && !glob.endsWith('\\ '))
 		glob = glob.slice(0, -1);
-	if (!glob)
+	if (/^\/*$/.test(glob))
 		return { glob, anchoredToRoot: false, dirOnly: false, matchesNothing: true };
 	glob = glob.replace(/\\ $/, ' ');
 

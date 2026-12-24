@@ -1,8 +1,67 @@
-import { of, subject, type Subscription } from '../index.js';
+import { from, of, subject, type Subscription } from '../index.js';
 import { cold, expectLog } from './util.js';
 import { spec } from '@cxl/spec';
 
 export default spec('concatMap', it => {
+	it.should('drain 10000 queued values synchronously in order', a => {
+		const gate = subject<number>();
+		const values: number[] = [];
+		const errors: unknown[] = [];
+		let completed = 0;
+		const sub: Subscription & { closed?: boolean } = from(
+			Array.from({ length: 10001 }, (_, i) => i),
+		)
+			.concatMap(i => (i ? of(i) : gate))
+			.subscribe({
+				next: value => values.push(value),
+				error: error => errors.push(error),
+				complete: () => completed++,
+			});
+
+		gate.complete();
+
+		a.equal(values.length, 10000);
+		a.ok(values.every((value, i) => value === i + 1));
+		a.equal(errors.length, 0);
+		a.equal(completed, 1);
+		a.ok(sub.closed);
+	});
+
+	it.should('pause draining at a second pending inner', a => {
+		const first = subject<number>();
+		const second = subject<number>();
+		const projected: number[] = [];
+		let completed = 0;
+		of(0, 1, 2, 3, 4)
+			.concatMap(i => {
+				projected.push(i);
+				if (i === 0) return first;
+				return i === 2 ? second : of(i);
+			})
+			.subscribe({ complete: () => completed++ });
+
+		first.complete();
+		a.equal(projected.join(), '0,1,2');
+		a.equal(completed, 0);
+		second.complete();
+		a.equal(projected.join(), '0,1,2,3,4');
+		a.equal(completed, 1);
+	});
+
+	it.should('stop projecting queued values on cancellation', a => {
+		const gate = subject<number>();
+		const projected: number[] = [];
+		const sub = of(0, 1, 2, 3)
+			.concatMap(i => {
+				projected.push(i);
+				return i ? of(i) : gate;
+			})
+			.subscribe(() => sub.unsubscribe());
+
+		gate.complete();
+		a.equal(projected.join(), '0,1');
+	});
+
 	for (const state of ['completed', 'open'])
 		it.should(`report a queued projection failure when the source is ${state}`, a => {
 			const outer = subject<number>();

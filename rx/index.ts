@@ -830,16 +830,15 @@ export function concatMap<T, T2>(project: (val: T) => ObservableInput<T2>) {
 		const queue: T[] = [];
 		let completed = false;
 		let active = false;
+		let draining = false;
+		const idle = () => !active && !subscriber.closed;
 
 		const cleanUp = () => {
 			innerSignal?.next();
 			innerSignal = undefined;
 			innerSubscription = undefined;
 			active = false;
-
-			if (queue.length && !subscriber.closed)
-				queue.splice(0, 1).forEach(run);
-			else if (completed) subscriber.complete();
+			drain();
 		};
 
 		const run = (val: T) => {
@@ -849,14 +848,34 @@ export function concatMap<T, T2>(project: (val: T) => ObservableInput<T2>) {
 			try {
 				input = project(val);
 			} catch (error) {
-				return subscriber.error(error);
+				subscriber.error(error);
+				return;
 			}
-			innerSubscription = from(input).subscribe({
+			return from(input).subscribe({
 				next: subscriber.next,
 				error: subscriber.error,
 				complete: cleanUp,
 				signal: innerSignal,
 			});
+		};
+
+		const drain = () => {
+			if (draining) return;
+			draining = true;
+			let processed = 0;
+			try {
+				for (const val of queue) {
+					if (!idle()) break;
+					processed++;
+					const subscription = run(val);
+					if (active) innerSubscription = subscription;
+				}
+				if (completed && idle()) subscriber.complete();
+			} finally {
+				if (processed === queue.length) queue.length = 0;
+				else if (processed) queue.splice(0, processed);
+				draining = false;
+			}
 		};
 
 		subscriber.signal.subscribe(() => {
@@ -866,13 +885,13 @@ export function concatMap<T, T2>(project: (val: T) => ObservableInput<T2>) {
 
 		return {
 			next(val: T) {
-				if (active) queue.push(val);
-				else run(val);
+				queue.push(val);
+				if (!active) drain();
 			},
 			error: subscriber.error,
 			complete() {
 				completed = true;
-				if (!active && queue.length === 0) subscriber.complete();
+				drain();
 			},
 			signal: outerSignal,
 			unsubscribe: () => innerSubscription?.unsubscribe(),

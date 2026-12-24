@@ -36,6 +36,21 @@ export default spec('glob', s => {
 		return list.filter(i => regex.test(i));
 	}
 
+	s.test('slash-free negative extglobs stay within one segment', a => {
+		const pattern = 'rx/!(index).ts';
+		isMatch(a, 'rx/test.ts', pattern);
+		isNotMatch(a, 'rx/index.ts', pattern);
+		isNotMatch(a, 'rx/indexed.ts', pattern);
+		isNotMatch(a, 'rx/test/first.ts', pattern);
+		isNotMatch(a, 'rx/test/unit/a.ts', pattern);
+		isMatch(a, 'rx/test/first.ts', 'rx/**/!(index).ts');
+
+		const directory = 'rx/!(index)/file.ts';
+		isMatch(a, 'rx/test/file.ts', directory);
+		isNotMatch(a, 'rx/index/file.ts', directory);
+		isNotMatch(a, 'rx/test/unit/file.ts', directory);
+	});
+
 	s.test('directory wildcards respect segment starts in alternatives', a => {
 		for (const options of [undefined, { gitignore: true }]) {
 			const hidden = 'packages/.cache/index.ts';

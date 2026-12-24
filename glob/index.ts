@@ -59,7 +59,7 @@ function globToRegexString(
 	let inParens = 0;
 	let inQuotes = false;
 	let isStartOfPath = true;
-	const parensMod: string[] = [];
+	const parensMod: (string | number)[] = [];
 
 	if (!len) return '[\\s\\S]*';
 
@@ -148,7 +148,7 @@ function globToRegexString(
 			case '!':
 				if (la === '(') {
 					reStr += '(?:(?!';
-					parensMod.push(').*)');
+					parensMod.push(i + 2);
 				} else if (glob[i - 1]) {
 					reStr += '\\!';
 					isStartOfPath = false;
@@ -223,11 +223,14 @@ function globToRegexString(
 				return true;
 			case ')':
 				if (inParens) {
-					const mod = parensMod.pop() || '';
-					const sep = mod === ').*)' && isEndOfPath(i) ? '(?:/|$)' : '';
+					const mod = parensMod.pop() ?? '';
 					inParens--;
-					reStr +=
-						mod === '^*' ? (isEndOfPath(i) ? ')+' : ')*') : `)${sep}${mod}`;
+					if (typeof mod === 'number') {
+						const sep = isEndOfPath(i) ? '(?:/|$)' : '';
+						const wildcard = glob.slice(mod, i).includes('/') ? '.*' : '[^/]*';
+						reStr += `)${sep})${wildcard})`;
+					} else if (mod === '^*') reStr += isEndOfPath(i) ? ')+' : ')*';
+					else reStr += `)${mod}`;
 				} else {
 					reStr += '\\)';
 					isStartOfPath = false;

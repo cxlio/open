@@ -23,7 +23,10 @@ export {
 	summarizeSpecification,
 } from './specification.js';
 
-export type SpecRunnerOptions = ParametersResult<typeof parameters>;
+export type SpecRunnerOptions = Omit<
+	ParametersResult<typeof parameters>,
+	'failurePage'
+> & { readonly failurePage?: number };
 
 export type SpecRunner = Omit<SpecRunnerOptions, '$' | 'grep' | 'concurrency'> & {
 	concurrency?: number;
@@ -93,7 +96,7 @@ const parameters = {
 		help: 'Print detailed test output.',
 	},
 	failurePage: {
-		type: 'number',
+		type: 'string',
 		help: 'Page of test failures to print.',
 	},
 	allFailures: {
@@ -101,17 +104,20 @@ const parameters = {
 	},
 } as const;
 
-const start = program({}, async ({ log }) => {
-	const args = parseArgv(parameters);
-	if (
-		args.failurePage !== undefined &&
-		(!Number.isInteger(args.failurePage) || args.failurePage < 1)
-	)
+function parseFailurePage(value?: string) {
+	if (value === undefined) return;
+	const page = Number(value);
+	if (!/^\d+$/.test(value) || !Number.isSafeInteger(page) || page < 1)
 		throw new Error('--failurePage must be a positive integer.');
-	const { $, concurrency, grep: grepPattern, ...rest } = args;
+	return page;
+}
+
+const start = program({}, async ({ log }) => {
+	const { $, concurrency, grep: grepPattern, failurePage, ...rest } =
+		parseArgv(parameters);
 	const config: SpecRunner = {
 		entryFile: $[0] || './test.js',
-		additionalEntries: args.node ? undefined : $.slice(1),
+		additionalEntries: rest.node ? undefined : $.slice(1),
 		concurrency: concurrency === undefined ? undefined : Number(concurrency),
 		updateBaselines: false,
 		ignoreCoverage: false,
@@ -123,6 +129,7 @@ const start = program({}, async ({ log }) => {
 		sources: new Map(),
 		onGeneratedFile: path => console.log(`generated: ${path}`),
 		...rest,
+		failurePage: parseFailurePage(failurePage),
 		grep: parseGrep(grepPattern),
 	};
 

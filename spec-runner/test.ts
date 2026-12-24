@@ -1393,10 +1393,13 @@ await run({
 		const dir = await mkdtemp(join(tmpdir(), 'cxl-spec-runner-'));
 		try {
 			const fixturePath = join(dir, 'failure-fixture.mjs');
+			const marker = join(dir, 'loaded');
 			const specUrl = import.meta.resolve('@cxl/spec');
 			await writeFile(
 				fixturePath,
 				`import { spec } from ${JSON.stringify(specUrl)};
+import { writeFileSync } from 'node:fs';
+writeFileSync(${JSON.stringify(marker)}, '');
 export default spec('failure fixture', s => {
 	const count = process.argv.includes('--fiveFailures') ? 5 : 7;
 	for (let i = 1; i <= count; i++) s.test(\`case \${i}\`, a => a.ok(false, \`failure \${i}\`));
@@ -1411,6 +1414,23 @@ export default spec('failure fixture', s => {
 				'--documentPath',
 				join(dir, 'report.html'),
 			];
+			for (const page of [
+				['--failurePage', '2.9'],
+				['--failurePage=2oops'],
+				['--failurePage', '0'],
+				['--failurePage'],
+			]) {
+				const { code, stderr } = await runFailingCli([...args, ...page]);
+				a.equal(code, 1);
+				a.ok(
+					stderr.includes('--failurePage must be a positive integer.'),
+					stderr,
+				);
+				a.equal(existsSync(marker), false);
+				a.equal(existsSync(join(dir, 'report.json')), false);
+				a.equal(existsSync(join(dir, 'report.html')), false);
+			}
+
 			const firstPage = await runFailingCli(args);
 			a.ok(firstPage.stderr.includes('tests: failed (7)'));
 			a.ok(firstPage.stderr.includes('case 1: failure 1'));
@@ -1422,20 +1442,13 @@ export default spec('failure fixture', s => {
 				),
 			);
 
-			const secondPage = await runFailingCli([
-				...args,
-				'--failurePage',
-				'2',
-			]);
-			a.equal(secondPage.stderr.includes('failure 5'), false);
-			a.ok(
-				secondPage.stderr.includes('case 6: failure 6'),
-				secondPage.stderr,
-			);
-			a.ok(
-				secondPage.stderr.includes('case 7: failure 7'),
-				secondPage.stderr,
-			);
+			for (const page of [['--failurePage', '2'], ['--failurePage=2']]) {
+				const { stderr } = await runFailingCli([...args, ...page]);
+				a.equal(stderr.includes('failure 5'), false);
+				a.ok(stderr.includes('case 6: failure 6'), stderr);
+				a.ok(stderr.includes('case 7: failure 7'), stderr);
+				a.ok(stderr.includes('Showing failures 6–7 of 7.'), stderr);
+			}
 
 			const allFailures = await runFailingCli([...args, '--allFailures']);
 			a.ok(allFailures.stderr.includes('failure 1'), allFailures.stderr);
@@ -1452,17 +1465,6 @@ export default spec('failure fixture', s => {
 			const verbose = await runFailingCli([...args, '--verbose']);
 			a.equal(verbose.stderr.includes('failure 6'), false);
 			a.ok(verbose.stderr.includes('Showing failures 1–5 of 7.'));
-
-			const invalidPage = await runFailingCli([
-				...args,
-				'--failurePage',
-				'0',
-			]);
-			a.ok(
-				invalidPage.stderr.includes(
-					'--failurePage must be a positive integer.',
-				),
-			);
 		} finally {
 			await rm(dir, { recursive: true, force: true });
 		}

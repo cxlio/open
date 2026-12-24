@@ -57,6 +57,7 @@ function globToRegexString(
 	let reStr = '';
 	let inGroup = 0;
 	let inParens = 0;
+	let lastSeparator = -1;
 	let inQuotes = false;
 	let isStartOfPath = true;
 	const parensMod: (string | number)[] = [];
@@ -65,6 +66,7 @@ function globToRegexString(
 
 	function matchBrackets(start: number) {
 		const negated = gitignore && (glob[start] === '!' || glob[start] === '^');
+		const excludesSlash = negated || glob[start] === '^';
 		if (negated) start++;
 		let result = negated ? '^' : '';
 		let hasSlash = false;
@@ -85,7 +87,10 @@ function globToRegexString(
 					break;
 				}
 			} else {
-				if (ch === '/') hasSlash = true;
+				if (ch === '/') {
+					hasSlash = true;
+					if (!excludesSlash) lastSeparator = a;
+				}
 				result += ch;
 			}
 		}
@@ -234,7 +239,7 @@ function globToRegexString(
 					inParens--;
 					if (typeof mod === 'number') {
 						const sep = isEndOfPath(i) ? '(?:/|$)' : '';
-						const wildcard = glob.slice(mod, i).includes('/') ? '.*' : '[^/]*';
+						const wildcard = lastSeparator >= mod ? '.*' : '[^/]*';
 						reStr += `)${sep})${wildcard})`;
 					} else if (mod === '^*') reStr += isEndOfPath(i) ? ')+' : ')*';
 					else reStr += `)${mod}`;
@@ -374,6 +379,7 @@ function globToRegexString(
 				isStartOfPath = false;
 			}
 		}
+		if (glob[i] === '/') lastSeparator = i;
 		i++;
 	}
 

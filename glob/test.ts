@@ -51,6 +51,29 @@ export default spec('glob', s => {
 		isNotMatch(a, 'rx/test/unit/file.ts', directory);
 	});
 
+	s.test('negative extglobs distinguish excluded slashes from separators', a => {
+		for (const options of [undefined, { gitignore: true }]) {
+			const patterns = ['rx/!([^/]*x).ts', 'rx/!(@([^/]*x)).ts'];
+			if (options?.gitignore) patterns.push('rx/!([!/]*x).ts');
+			for (const pattern of patterns) {
+				isMatch(a, 'rx/test.ts', pattern, options);
+				isNotMatch(a, 'rx/index.ts', pattern, options);
+				isNotMatch(a, 'rx/test/first.ts', pattern, options);
+			}
+
+			for (const pattern of [
+				'!(a/b)',
+				'!(a\\/b)',
+				'!(*/b)',
+				'!(a[/]b)',
+				'!(@(a/b))',
+			]) {
+				isMatch(a, 'a/c', pattern, options);
+				isNotMatch(a, 'a/b', pattern, options);
+			}
+		}
+	});
+
 	s.test('directory wildcards respect segment starts in alternatives', a => {
 		for (const options of [undefined, { gitignore: true }]) {
 			const hidden = 'packages/.cache/index.ts';

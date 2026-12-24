@@ -36,6 +36,33 @@ export default spec('glob', s => {
 		return list.filter(i => regex.test(i));
 	}
 
+	s.test('directory wildcards respect segment starts in alternatives', a => {
+		for (const options of [undefined, { gitignore: true }]) {
+			const hidden = 'packages/.cache/index.ts';
+			isNotMatch(a, hidden, 'packages/{*/index.ts,main.ts}', options);
+			isNotMatch(a, hidden, 'packages/{main.ts,*/index.ts}', options);
+			isNotMatch(a, hidden, 'packages/(main.ts|*/index.ts)', options);
+			isMatch(
+				a,
+				'packages/ui.v2/index.ts',
+				'packages/{ui,api}*/index.ts',
+				options,
+			);
+		}
+	});
+
+	s.test('directory suffix wildcards allow dots after a prefix', a => {
+		const pattern = 'packages/ui*/index.ts';
+		for (const options of [undefined, { gitignore: true }]) {
+			isMatch(a, 'packages/ui/index.ts', pattern, options);
+			isMatch(a, 'packages/ui-kit/index.ts', pattern, options);
+			isMatch(a, 'packages/ui.v2/index.ts', pattern, options);
+			isNotMatch(a, 'packages/ui.v2/sub/index.ts', pattern, options);
+			isNotMatch(a, 'packages/api/index.ts', pattern, options);
+		}
+		isNotMatch(a, 'packages/.cache/index.ts', 'packages/*/index.ts');
+	});
+
 	s.test('terminal globstar respects directory boundaries', a => {
 		for (const options of [undefined, { gitignore: true }]) {
 			isNotMatch(a, 'dist-old/file', 'dist/**', options);

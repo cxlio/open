@@ -320,7 +320,7 @@ function globToRegexString(
 			return;
 		}
 		if (la === '/') {
-			reStr += '(?:[^./][^/]*)?/';
+			reStr += '(?!(?<=^|/)[.])[^/]*/';
 			i++;
 			return;
 		}

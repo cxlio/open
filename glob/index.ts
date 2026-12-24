@@ -161,7 +161,7 @@ function globToRegexString(
 					if (negate && i + 1 === len) return '(?!)';
 					if (negate) {
 						const positive = globToRegexString(
-							glob.slice(i + 1),
+							glob.slice(i + 1) + (dirOnly ? '/' : ''),
 							{ matchBase, gitignore },
 							true,
 						);

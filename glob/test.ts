@@ -130,6 +130,27 @@ export default spec('glob', s => {
 		isMatch(a, 'app/config.json', '!config.json');
 	});
 
+	s.test('leading ! inverts gitignore directory matches', a => {
+		const options = { gitignore: true };
+		const cases = [
+			['dist/', 'dist', true],
+			['dist/', 'dist/index.js', true],
+			['dist/', 'pkg/dist/index.js', true],
+			['dist/', 'dist-old/index.js', false],
+			['/dist/', 'dist/index.js', true],
+			['/dist/', 'pkg/dist/index.js', false],
+			['rx/test/', 'rx/test/first.ts', true],
+			['rx/test/', 'app/rx/test/first.ts', false],
+		] as const;
+
+		for (const [pattern, path, matches] of cases) {
+			const positive = matches ? isMatch : isNotMatch;
+			const negative = matches ? isNotMatch : isMatch;
+			positive(a, path, pattern, options);
+			negative(a, path, '!' + pattern, options);
+		}
+	});
+
 	s.test('gitignore', a => {
 		const options = { gitignore: true };
 		isMatch(a, 'dist', 'dist/', options);

@@ -133,7 +133,7 @@ function globToRegexString(
 					i += 2;
 				} else if (la !== '.') {
 					if (la === '/' && (glob[i - 1] === '/' || !glob[i - 1])) {
-						reStr += '(?:./)?';
+						reStr += '(?:\\./)?';
 						i++;
 					} else reStr += '(?!\\.\\.)\\.';
 				} else reStr += '\\.';

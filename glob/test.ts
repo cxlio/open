@@ -899,6 +899,14 @@ export default spec('glob', s => {
 			isMatch(a, 'ab', './*');
 			isNotMatch(a, 'ab', './*/');
 			isMatch(a, 'ab/', './*/');
+			isMatch(a, 'src/x.ts', './src/*.ts');
+			isMatch(a, './src/x.ts', './src/*.ts');
+			isNotMatch(a, 'a/src/x.ts', './src/*.ts');
+			isNotMatch(a, 'ab/src/x.ts', './src/*.ts');
+			isMatch(a, 'main.js', './*.js');
+			isMatch(a, './main.js', './*.js');
+			isNotMatch(a, 'b/main.js', './*.js');
+			isMatch(a, 'b/main.js', '*/main.js');
 		});
 
 		a.test('should optionally match trailing slashes with braces', a => {

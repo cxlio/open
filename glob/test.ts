@@ -87,6 +87,19 @@ export default spec('glob', s => {
 		isMatch(a, 'src/main.ts', '');
 	});
 
+	s.test('an empty pattern list matches no paths', a => {
+		const patterns = ['src/a.ts', 'README.md'];
+		for (const options of [undefined, { gitignore: true }, { matchBase: true }]) {
+			const empty = globToRegex([], options);
+			a.ok(empty instanceof RegExp);
+			for (const path of ['', ...patterns]) a.ok(!empty.test(path));
+
+			for (const path of patterns) isMatch(a, path, patterns, options);
+			isNotMatch(a, 'other.js', patterns, options);
+		}
+		isMatch(a, 'src/a.ts', '');
+	});
+
 	s.test('should return true when any of the patterns match', a => {
 		isMatch(a, '.', ['.', 'foo']);
 		isMatch(a, 'a', ['a', 'foo']);

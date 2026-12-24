@@ -384,6 +384,8 @@ export function globToRegex(
 	glob: string | readonly string[],
 	options?: Options,
 ) {
+	if (Array.isArray(glob) && glob.length === 0) return /(?!)/;
+
 	const reStr =
 		typeof glob === 'string'
 			? globToRegexString(glob, options)

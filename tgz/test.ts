@@ -122,12 +122,49 @@ export default spec('tgz', it => {
 		return tar;
 	};
 
+	const namedTar = (...paths: string[]) => {
+		const tar = configTar(...paths.map(() => ''));
+		paths.forEach((path, i) => {
+			const name = tar.subarray(i * 1024, i * 1024 + 100);
+			name.fill(0);
+			name.set(encoder.encode(path));
+		});
+		return tar;
+	};
+
 	for (const [name, extract] of [
 		['untar', untar],
 		['untarStream', (tar: Uint8Array) => untarStream(chunksOf(tar, 137))],
 		['tgz', (tar: Uint8Array) =>
 			tgz(chunksOf(tar, 137).pipeThrough(new CompressionStream('gzip')))],
 	] as const) {
+		it.should(`extract embedded dots with ${name}`, async a => {
+			const path = 'reports/2025..2026.md';
+			const long = 'a'.repeat(110) + '..txt';
+			for (const [tar, first, second] of [
+				[namedTar(path, 'AGENTS.md'), path, 'AGENTS.md'],
+				[configTar('v..2', 'second'), 'v..2/config.json', 'second/config.json'],
+				[paxTar('13 path=a..b\n'), 'a..b', 'second/config.json'],
+				[paxTar(long + '\0', 'L'), long, 'second/config.json'],
+			] as const) {
+				const files = await extract(tar);
+				a.equalValues(
+					files.map(f => [f.path, ...f.content]),
+					[[first, 97], [second, 98]],
+				);
+			}
+		});
+
+		it.should(`reject parent segments with ${name}`, async a => {
+			for (const path of [
+				'..', '../a', 'a/../b', 'a/..',
+				'..\\a', 'a\\..\\b', 'a\\..', 'a\\../b',
+			]) {
+				const error = await extract(namedTar(path)).catch((e: unknown) => e);
+				a.ok(error instanceof Error && error.message === `Invalid path: ${path}`);
+			}
+		});
+
 		it.should(`reject incomplete entry headers with ${name}`, async a => {
 			const tar = configTar('first', 'second');
 			for (const end of [1, 1025, 1124, 1535]) {

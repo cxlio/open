@@ -140,7 +140,8 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 					const prefix = string(buffer, 345, 155);
 					if (prefix) path = prefix + '/' + path;
 				}
-				if (path.includes('..')) throw new Error(`Invalid path: ${path}`);
+				if (/(^|[\\/])\.\.([\\/]|$)/.test(path))
+					throw new Error(`Invalid path: ${path}`);
 
 				const lastModified = new Date(parseInt(string(buffer, 136, 12), 8) * 1000);
 

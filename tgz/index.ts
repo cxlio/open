@@ -35,9 +35,10 @@ function string(
 	return new TextDecoder(type).decode(buffer.slice(start, i));
 }
 
-function paxPath(data: Uint8Array) {
+function parsePax(data: Uint8Array) {
 	const decoder = new TextDecoder();
 	let path: string | undefined;
+	let size: number | undefined;
 	let start = 0;
 	while (start < data.length) {
 		const space = data.indexOf(32, start);
@@ -54,9 +55,15 @@ function paxPath(data: Uint8Array) {
 		const record = decoder.decode(data.subarray(space + 1, end - 1));
 		if (record.indexOf('=') < 1) throw new Error('Invalid PAX record');
 		if (record.startsWith('path=')) path = record.slice(5);
+		else if (record.startsWith('size=')) {
+			const value = record.slice(5);
+			size = Number(value);
+			if (!/^\d+$/.test(value) || !Number.isSafeInteger(size))
+				throw new Error('Invalid PAX record');
+		}
 		start = end;
 	}
-	return path;
+	return { path, size };
 }
 
 /* 
@@ -89,17 +96,26 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 	let size = 0;
 	let leftover: Uint8Array | undefined;
 	let longName: string | undefined;
+	let paxSize: number | undefined;
 	let needsMember = false;
 
 	function checkEnd(block?: Uint8Array) {
 		if (needsMember && !block?.subarray(0, 512).some(byte => byte !== 0)) throw new Error('Truncated tar header');
 	}
 
+	function entrySize(buffer: Uint8Array, regular: boolean) {
+		if (regular && paxSize !== undefined) return paxSize;
+		const value = parseInt(string(buffer, 124, 12), 8);
+		if (isNaN(value)) throw new Error('Invalid entry content size');
+		return value;
+	}
+
 	function consume(buffer: Uint8Array) {
 		while (buffer.length >= expected) {
 			if (header) {
 				if (header === 'L') longName = string(buffer, 0, size);
-				else if (header === 'x') longName = paxPath(buffer.subarray(0, size));
+				else if (header === 'x')
+					({ path: longName, size: paxSize } = parsePax(buffer.subarray(0, size)));
 				else if (typeof header === 'object')
 					result.push({ ...header, content: buffer.slice(0, size) });
 				buffer = buffer.subarray(expected);
@@ -109,10 +125,9 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 			}
 			let path = string(buffer, 0, 100);
 			if (path) {
-				size = parseInt(string(buffer, 124, 12), 8);
-				if (isNaN(size)) throw new Error('Invalid entry content size');
 				const type = string(buffer, 156, 1);
 				const regular = type === '0' || type === '';
+				size = entrySize(buffer, regular);
 				if (longName) {
 					path = longName;
 					longName = undefined;
@@ -134,6 +149,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 					if (type !== 'g') needsMember = true;
 				} else {
 					needsMember = false;
+					paxSize = undefined;
 					if (regular) header = { path, lastModified };
 				}
 				if (header) expected = pad512(size);

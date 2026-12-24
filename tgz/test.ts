@@ -228,6 +228,53 @@ export default spec('tgz', it => {
 		});
 	}
 
+	const sizedTar = (content: Uint8Array, records: string) => {
+		const files = configTar('first', 'second');
+		const next = 512 + Math.ceil(content.length / 512) * 512;
+		const entries = new Uint8Array(next + 1024);
+		entries.set(files.subarray(0, 512));
+		if (content.length) entries.set(encoder.encode('00000000000'), 124);
+		entries.set(content, 512);
+		entries.set(files.subarray(1024, 2048), next);
+		return paxTar(records, 'x', entries);
+	};
+
+	const extractors = (tar: Uint8Array) => [
+		() => untar(tar),
+		() => untarStream(chunksOf(tar, 137)),
+		() => tgz(chunksOf(tar, 137).pipeThrough(new CompressionStream('gzip'))),
+	];
+
+	for (const [content, records, path] of [
+		[encoder.encode('abc'), '9 size=3\n', 'first/config.json'],
+		[new Uint8Array(0), '9 size=0\n', 'first/config.json'],
+		[new Uint8Array(513).fill(255), '16 path=renamed\n12 size=513\n', 'renamed'],
+	] as const) {
+		it.should(`apply PAX size ${content.length} only to the next file`, async a => {
+			for (const extract of extractors(sizedTar(content, records)))
+				a.equalValues(
+					(await extract()).map(f => [f.path, ...f.content]),
+					[[path, ...content], ['second/config.json', 98]],
+				);
+		});
+	}
+
+	it.should('reject truncated PAX-sized content and padding', async a => {
+		const tar = sizedTar(encoder.encode('abc'), '9 size=3\n');
+		for (const end of [1538, 2047])
+			for (const extract of extractors(tar.slice(0, end))) {
+				const error = await extract().catch((e: unknown) => e);
+				a.ok(error instanceof Error && error.message === 'Truncated file');
+			}
+	});
+
+	it.should('reject malformed and unsafe PAX sizes', async a => {
+		for (const record of ['8 size=\n', '11 size=-1\n', '12 size=1.5\n', '25 size=9007199254740992\n']) {
+			const error = await untar(paxTar(record)).catch((e: unknown) => e);
+			a.ok(error instanceof Error && error.message === 'Invalid PAX record');
+		}
+	});
+
 	it.should('reject traversal in a PAX path', async a => {
 		const error = await untar(paxTar('13 path=../a\n')).catch((e: unknown) => e);
 		a.ok(error instanceof Error && error.message === 'Invalid path: ../a');

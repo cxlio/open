@@ -86,64 +86,53 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 	let leftover: Uint8Array | undefined;
 	let longName: string | undefined;
 
-	function next(buffer: Uint8Array) {
-		if (header) {
-			if (buffer.length < expected) {
-				leftover = buffer;
-				return;
-			}
-			if (header === 'L') longName = string(buffer, 0, size);
-			else if (header === 'x') longName = paxPath(buffer.subarray(0, size));
-			else result.push({ ...header, content: buffer.slice(0, size) });
-			header = undefined;
-			return next(buffer.slice(expected));
-		}
-		// Required header size
-		if (buffer.length < 512) {
-			leftover = buffer;
-			return;
-		}
-		let path = string(buffer, 0, 100);
-		if (path) {
-			size = parseInt(string(buffer, 124, 12), 8);
-			if (isNaN(size)) throw new Error('Invalid entry content size');
-			const type = string(buffer, 156, 1);
-			const regular = type === '0' || type === '';
-			if (longName) {
-				path = longName;
-				longName = undefined;
-			} else if (
-				regular &&
-				buffer[345] &&
-				string(buffer, 257, 6) === 'ustar' &&
-				string(buffer, 263, 2) === '00'
-			) {
-				const prefix = string(buffer, 345, 155);
-				if (prefix) path = prefix + '/' + path;
-			}
-			if (path.includes('..')) throw new Error(`Invalid path: ${path}`);
-
-			const lastModified = new Date(parseInt(string(buffer, 136, 12), 8) * 1000);
-
-			if (type === 'L' || type === 'x') header = type;
-			else if (regular) header = { path, lastModified };
-
+	function consume(buffer: Uint8Array) {
+		while (buffer.length >= expected) {
 			if (header) {
-				expected = pad512(size);
-				return next(buffer.slice(512));
+				if (header === 'L') longName = string(buffer, 0, size);
+				else if (header === 'x') longName = paxPath(buffer.subarray(0, size));
+				else result.push({ ...header, content: buffer.slice(0, size) });
+				buffer = buffer.subarray(expected);
+				header = undefined;
+				expected = 512;
+				continue;
 			}
-		}
+			let path = string(buffer, 0, 100);
+			if (path) {
+				size = parseInt(string(buffer, 124, 12), 8);
+				if (isNaN(size)) throw new Error('Invalid entry content size');
+				const type = string(buffer, 156, 1);
+				const regular = type === '0' || type === '';
+				if (longName) {
+					path = longName;
+					longName = undefined;
+				} else if (
+					regular &&
+					buffer[345] &&
+					string(buffer, 257, 6) === 'ustar' &&
+					string(buffer, 263, 2) === '00'
+				) {
+					const prefix = string(buffer, 345, 155);
+					if (prefix) path = prefix + '/' + path;
+				}
+				if (path.includes('..')) throw new Error(`Invalid path: ${path}`);
 
-		if (buffer.length > 512) next(buffer.slice(512));
+				const lastModified = new Date(parseInt(string(buffer, 136, 12), 8) * 1000);
+
+				if (type === 'L' || type === 'x') header = type;
+				else if (regular) header = { path, lastModified };
+				if (header) expected = pad512(size);
+			}
+			buffer = buffer.subarray(512);
+		}
+		leftover = buffer.length ? buffer : undefined;
 	}
 
 	const reader = stream.getReader();
 	while (true) {
 		const { done, value } = await reader.read();
 		if (done) break;
-		const buffer = leftover ? concat(leftover, value) : value;
-		leftover = undefined;
-		next(buffer);
+		consume(leftover ? concat(leftover, value) : value);
 	}
 	if (header === 'L') throw new Error('Truncated GNU long name');
 	if (header === 'x') throw new Error('Truncated PAX header');

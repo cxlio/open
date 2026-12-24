@@ -63,6 +63,35 @@ export default spec('tgz', it => {
 		header.set(encoder.encode(prefix), 345);
 	};
 
+	it.should('extract thousands of empty files followed by binary data', async a => {
+		const count = 5000;
+		const sentinel = [0, 255, 42];
+		const tar = new Uint8Array((count + 4) * 512);
+		const paths = Array.from({ length: count }, (_, i) => `file${i}`);
+		paths.push('sentinel');
+		paths.forEach((path, i) => {
+			const header = tar.subarray(i * 512, (i + 1) * 512);
+			header.set(encoder.encode(path));
+			header.set(encoder.encode(i === count ? '00000000003' : '00000000000'), 124);
+			header.set(encoder.encode('00000000000'), 136);
+			header[156] = 48;
+			setPrefix(header, '');
+		});
+		tar.set(sentinel, (count + 1) * 512);
+
+		for (const files of [
+			await untar(Buffer.from(tar)),
+			await untar(tar),
+			await untarStream(chunksOf(tar, tar.length)),
+			await untarStream(chunksOf(tar, 16384)),
+		]) {
+			a.equal(files.length, count + 1);
+			a.ok(files.every((file, i) => file.path === paths[i]));
+			a.ok(files.slice(0, count).every(file => !file.content.length));
+			a.equalValues(Array.from(files[count]?.content ?? []), sentinel);
+		}
+	});
+
 	const configTar = (...prefixes: string[]) => {
 		const tar = new Uint8Array(1024 * (prefixes.length + 1));
 		prefixes.forEach((prefix, i) => {

@@ -122,18 +122,42 @@ export default spec('tgz', it => {
 			);
 	});
 
-	const paxTar = (records: string) => {
+	const paxTar = (
+		records: string,
+		type = 'x',
+		files = configTar('first', 'second'),
+	) => {
 		const data = encoder.encode(records);
 		const offset = 512 + Math.ceil(data.length / 512) * 512;
-		const files = configTar('first', 'second');
 		const tar = new Uint8Array(offset + files.length);
 		tar.set(encoder.encode('PaxHeader'));
 		tar.set(encoder.encode(data.length.toString(8)), 124);
-		tar[156] = 'x'.charCodeAt(0);
+		tar[156] = type.charCodeAt(0);
 		tar.set(data, 512);
 		tar.set(files, offset);
 		return tar;
 	};
+
+	const globalComment = `613 comment=${'a'.repeat(600)}\n`;
+	for (const [comment, entries, firstPath] of [
+		['19 comment=release\n', configTar('first', 'second'), 'first/config.json'],
+		[globalComment, paxTar('16 path=renamed\n'), 'renamed'],
+	] as const) {
+		it.should(`extract files after ${comment.length} bytes of global PAX metadata`, async a => {
+			const tar = paxTar(comment, 'g', entries);
+			const compressed = chunksOf(tar, 137).pipeThrough(new CompressionStream('gzip'));
+			const gzip = new Uint8Array(await new Response(compressed).arrayBuffer());
+			for (const files of [
+				await untar(tar),
+				await untarStream(chunksOf(tar, 137)),
+				await tgz(chunksOf(gzip, 17)),
+			])
+				a.equalValues(
+					files.map(f => [f.path, ...f.content]),
+					[[firstPath, 97], ['second/config.json', 98]],
+				);
+		});
+	}
 
 	const longPath = 'é'.repeat(260) + '\nfile';
 	for (const [records, path] of [
@@ -160,11 +184,11 @@ export default spec('tgz', it => {
 	});
 
 	it.should('reject incomplete PAX payloads and padding', async a => {
-		const tar = paxTar(`535 path=${longPath}\n`);
-		for (const end of [1025, 1535]) {
-			const error = await untarStream(chunksOf(tar.slice(0, end), 137)).catch((e: unknown) => e);
-			a.ok(error instanceof Error && error.message === 'Truncated PAX header');
-		}
+		for (const tar of [paxTar(`535 path=${longPath}\n`), paxTar(globalComment, 'g')])
+			for (const end of [1025, 1535]) {
+				const error = await untarStream(chunksOf(tar.slice(0, end), 137)).catch((e: unknown) => e);
+				a.ok(error instanceof Error && error.message === 'Truncated PAX header');
+			}
 	});
 
 	it.should('reject invalid PAX record lengths', async a => {

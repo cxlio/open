@@ -80,7 +80,7 @@ export function untar(buffer: Uint8Array) {
 */
 export async function untarStream(stream: ReadableStream<Uint8Array>) {
 	const result: Output[] = [];
-	let header: Header | 'L' | 'x' | undefined;
+	let header: Header | 'L' | 'x' | 'g' | undefined;
 	let expected = 512;
 	let size = 0;
 	let leftover: Uint8Array | undefined;
@@ -91,7 +91,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 			if (header) {
 				if (header === 'L') longName = string(buffer, 0, size);
 				else if (header === 'x') longName = paxPath(buffer.subarray(0, size));
-				else result.push({ ...header, content: buffer.slice(0, size) });
+				else if (header !== 'g') result.push({ ...header, content: buffer.slice(0, size) });
 				buffer = buffer.subarray(expected);
 				header = undefined;
 				expected = 512;
@@ -119,7 +119,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 
 				const lastModified = new Date(parseInt(string(buffer, 136, 12), 8) * 1000);
 
-				if (type === 'L' || type === 'x') header = type;
+				if (type === 'L' || type === 'x' || type === 'g') header = type;
 				else if (regular) header = { path, lastModified };
 				if (header) expected = pad512(size);
 			}
@@ -135,7 +135,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 		consume(leftover ? concat(leftover, value) : value);
 	}
 	if (header === 'L') throw new Error('Truncated GNU long name');
-	if (header === 'x') throw new Error('Truncated PAX header');
+	if (header === 'x' || header === 'g') throw new Error('Truncated PAX header');
 	if (header) throw new Error('Truncated file');
 	return result;
 }

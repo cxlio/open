@@ -1,8 +1,67 @@
 import { cold, expectLog, logEvents, replaceValues } from './util.js';
-import { exhaustMap, map } from '../index.js';
+import { exhaustMap, map, of, subject } from '../index.js';
 import { spec } from '@cxl/spec';
 
 export default spec('exhaustMap', it => {
+	it.should('wait for the accepted inner after source completion', a => {
+		const inner = subject<string>();
+		const events: string[] = [];
+		of(1, 2)
+			.pipe(
+				exhaustMap(value => {
+					events.push(`project ${value}`);
+					return inner;
+				}),
+			)
+			.subscribe({
+				next: value => events.push(value),
+				complete: () => events.push('complete'),
+			});
+
+		a.equal(events.join(), 'project 1');
+		inner.next('saved');
+		a.equal(events.join(), 'project 1,saved');
+		inner.complete();
+		a.equal(events.join(), 'project 1,saved,complete');
+	});
+
+	it.should('forward an inner error after source completion', a => {
+		const inner = subject();
+		const events: unknown[] = [];
+		of(1).pipe(exhaustMap(() => inner)).subscribe({
+			error: error => events.push(error),
+			complete: () => events.push('complete'),
+		});
+		inner.error('failed');
+		a.equal(events.join(), 'failed');
+	});
+
+	for (const action of ['unsubscribe', 'source error']) {
+		it.should(`cancel active work on ${action}`, a => {
+			const source = subject<number>();
+			const inner = subject<string>();
+			const events: unknown[] = [];
+			let cancelled = false;
+			const work = inner.finalize(() => (cancelled = true));
+			const subscription = source.pipe(exhaustMap(() => work)).subscribe({
+				next: value => events.push(value),
+				error: error => events.push(error),
+				complete: () => events.push('complete'),
+			});
+			source.next(1);
+			if (action === 'unsubscribe') {
+				source.complete();
+				a.equal(cancelled, false);
+				subscription.unsubscribe();
+			} else source.error('failed');
+
+			a.equal(cancelled, true);
+			inner.next('ignored');
+			inner.complete();
+			a.equal(events.join(), action === 'unsubscribe' ? '' : 'failed');
+		});
+	}
+
 	it.should('map-and-flatten each item to an Observable', a => {
 		const e1 = cold('--1-----3--5-------|');
 		const e1subs = '^                  !';

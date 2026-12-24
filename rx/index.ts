@@ -867,6 +867,7 @@ export function concatMap<T, T2>(project: (val: T) => ObservableInput<T2>) {
 export function exhaustMap<T, T2>(project: (value: T) => ObservableInput<T2>) {
 	return operator<T, T2>(subscriber => {
 		let ready = true;
+		let sourceCompleted = false;
 		return {
 			next(val: T) {
 				if (ready) {
@@ -874,10 +875,17 @@ export function exhaustMap<T, T2>(project: (value: T) => ObservableInput<T2>) {
 					from(project(val)).subscribe({
 						next: subscriber.next,
 						error: subscriber.error,
-						complete: () => (ready = true),
+						complete() {
+							ready = true;
+							if (sourceCompleted) subscriber.complete();
+						},
 						signal: subscriber.signal,
 					});
 				}
+			},
+			complete() {
+				sourceCompleted = true;
+				if (ready) subscriber.complete();
 			},
 		};
 	});

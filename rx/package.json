@@ -11,7 +11,7 @@
 	"bugs": "https://github.com/cxlio/open/issues",
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/cxlio/open.git",
+		"url": "git+https://github.com/cxlio/open.git",
 		"directory": "rx"
 	},
 	"homepage": "https://cxlio.github.io/docs/@cxl/rx",

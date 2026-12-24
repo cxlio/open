@@ -297,15 +297,17 @@ function globToRegexString(
 				}
 				return true;
 			case '/':
-				if (
-					la === '*' &&
-					i > 0 &&
-					glob[i + 2] === '*' &&
-					glob[i + 3] !== '/' &&
-					glob[i + 3] !== '.'
-				)
-					reStr += i + 3 === len ? '(?:/|$)' : '/?';
-				else reStr += '/';
+				if (i > 0 && la === '*' && glob[i + 2] === '*') {
+					const next = glob[i + 3];
+					if (next === undefined) reStr += '(?:/|$)';
+					else if (
+						next === '|' ||
+						(inGroup && (next === ',' || next === '}')) ||
+						(inParens && next === ')')
+					)
+						reStr += '/?';
+					else reStr += '/';
+				} else reStr += '/';
 				isStartOfPath = true;
 				return true;
 			default:

@@ -78,11 +78,15 @@ export default spec('glob', s => {
 		isNotMatch(a, 'packages/.cache/index.ts', 'packages/*/index.ts');
 	});
 
-	s.test('double star with an extension requires a directory separator', a => {
+	s.test('double star with a suffix requires a directory separator', a => {
 		for (const options of [undefined, { gitignore: true }]) {
 			isNotMatch(a, 'dist-old.js', 'dist/**.js', options);
 			isNotMatch(a, 'dist.js', 'dist/**.js', options);
 			isMatch(a, 'dist/main.js', 'dist/**.js', options);
+			isNotMatch(a, 'dist-old-bundle.js', 'dist/**-bundle.js', options);
+			isMatch(a, 'dist/app-bundle.js', 'dist/**-bundle.js', options);
+			isNotMatch(a, 'disttest.ts', 'dist/**test.ts', options);
+			isMatch(a, 'dist/test.ts', 'dist/**test.ts', options);
 		}
 	});
 

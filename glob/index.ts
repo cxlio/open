@@ -82,7 +82,7 @@ function globToRegexString(
 				}
 			} else {
 				if (ch === '/') hasSlash = true;
-				result += ch;
+				result += gitignore && a === start && ch === '!' ? '^' : ch;
 			}
 		}
 

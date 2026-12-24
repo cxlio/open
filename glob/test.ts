@@ -164,6 +164,31 @@ export default spec('glob', s => {
 		isMatch(a, 'node_modules', '(dist/|node_modules)', options);
 	});
 
+	s.test('gitignore treats a leading ! in a character class as negation', a => {
+		const options = { gitignore: true };
+		for (const pattern of ['rx/[!t]*.ts', 'rx/[^t]*.ts']) {
+			isMatch(a, 'rx/index.ts', pattern, options);
+			isNotMatch(a, 'rx/test.ts', pattern, options);
+			isNotMatch(a, 'rx/test/first.ts', pattern, options);
+		}
+		isMatch(a, 'rx/test.ts', 'rx/[t]*.ts', options);
+		isNotMatch(a, 'rx/index.ts', 'rx/[t]*.ts', options);
+		isMatch(a, 'a', '[!0-9]', options);
+		isNotMatch(a, '5', '[!0-9]', options);
+		isNotMatch(a, '/', '[!0-9]', options);
+	});
+
+	s.test('character classes keep literal bangs', a => {
+		for (const pattern of ['[a!]', '[\\!a]']) {
+			isMatch(a, '!', pattern, { gitignore: true });
+			isMatch(a, 'a', pattern, { gitignore: true });
+			isNotMatch(a, 'i', pattern, { gitignore: true });
+		}
+		isMatch(a, '!', '[!t]');
+		isMatch(a, 't', '[!t]');
+		isNotMatch(a, 'i', '[!t]');
+	});
+
 	s.test('gitignore anchors patterns with an internal slash', a => {
 		const options = { gitignore: true };
 		isMatch(a, 'test/first.ts', 'test/*.ts', options);

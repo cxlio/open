@@ -31,6 +31,30 @@ function string(
 	return new TextDecoder(type).decode(buffer.slice(start, i));
 }
 
+function paxPath(data: Uint8Array) {
+	const decoder = new TextDecoder();
+	let path: string | undefined;
+	let start = 0;
+	while (start < data.length) {
+		const space = data.indexOf(32, start);
+		if (space < 0) throw new Error('Invalid PAX record');
+		const length = decoder.decode(data.subarray(start, space));
+		const end = start + Number(length);
+		if (
+			!/^\d+$/.test(length) ||
+			end <= space + 3 ||
+			end > data.length ||
+			data[end - 1] !== 10
+		)
+			throw new Error('Invalid PAX record');
+		const record = decoder.decode(data.subarray(space + 1, end - 1));
+		if (record.indexOf('=') < 1) throw new Error('Invalid PAX record');
+		if (record.startsWith('path=')) path = record.slice(5);
+		start = end;
+	}
+	return path;
+}
+
 /* 
    The `untar` function takes a buffer (Uint8Array) and processes it as a tar archive.
    It creates a new `ReadableStream` that wraps the buffer and immediately enqueues 
@@ -56,7 +80,7 @@ export function untar(buffer: Uint8Array) {
 */
 export async function untarStream(stream: ReadableStream<Uint8Array>) {
 	const result: Output[] = [];
-	let header: Header | 'L' | undefined;
+	let header: Header | 'L' | 'x' | undefined;
 	let expected = 512;
 	let size = 0;
 	let leftover: Uint8Array | undefined;
@@ -69,6 +93,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 				return;
 			}
 			if (header === 'L') longName = string(buffer, 0, size);
+			else if (header === 'x') longName = paxPath(buffer.subarray(0, size));
 			else result.push({ ...header, content: buffer.slice(0, size) });
 			header = undefined;
 			return next(buffer.slice(expected));
@@ -100,7 +125,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 
 			const lastModified = new Date(parseInt(string(buffer, 136, 12), 8));
 
-			if (type === 'L') header = 'L';
+			if (type === 'L' || type === 'x') header = type;
 			else if (regular) header = { path, lastModified };
 
 			if (header) {
@@ -121,6 +146,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 		next(buffer);
 	}
 	if (header === 'L') throw new Error('Truncated GNU long name');
+	if (header === 'x') throw new Error('Truncated PAX header');
 	if (header) throw new Error('Truncated file');
 	return result;
 }

@@ -77,6 +77,58 @@ export default spec('tgz', it => {
 		return tar;
 	};
 
+	const paxTar = (records: string) => {
+		const data = encoder.encode(records);
+		const offset = 512 + Math.ceil(data.length / 512) * 512;
+		const files = configTar('first', 'second');
+		const tar = new Uint8Array(offset + files.length);
+		tar.set(encoder.encode('PaxHeader'));
+		tar.set(encoder.encode(data.length.toString(8)), 124);
+		tar[156] = 'x'.charCodeAt(0);
+		tar.set(data, 512);
+		tar.set(files, offset);
+		return tar;
+	};
+
+	const longPath = 'é'.repeat(260) + '\nfile';
+	for (const [records, path] of [
+		['11 mtime=1\n', 'first/config.json'],
+		[`11 mtime=1\n535 path=${longPath}\n11 atime=2\n`, longPath],
+	] as const) {
+		it.should(`extract files after ${encoder.encode(records).length} bytes of PAX metadata`, async a => {
+			const tar = paxTar(records);
+			for (const files of [
+				await untar(tar),
+				await untarStream(chunksOf(tar, 137)),
+				await tgz(chunksOf(tar, 137).pipeThrough(new CompressionStream('gzip'))),
+			])
+				a.equalValues(
+					files.map(f => [f.path, ...f.content]),
+					[[path, 97], ['second/config.json', 98]],
+				);
+		});
+	}
+
+	it.should('reject traversal in a PAX path', async a => {
+		const error = await untar(paxTar('13 path=../a\n')).catch((e: unknown) => e);
+		a.ok(error instanceof Error && error.message === 'Invalid path: ../a');
+	});
+
+	it.should('reject incomplete PAX payloads and padding', async a => {
+		const tar = paxTar(`535 path=${longPath}\n`);
+		for (const end of [1025, 1535]) {
+			const error = await untarStream(chunksOf(tar.slice(0, end), 137)).catch((e: unknown) => e);
+			a.ok(error instanceof Error && error.message === 'Truncated PAX header');
+		}
+	});
+
+	it.should('reject invalid PAX record lengths', async a => {
+		for (const record of ['0 path=a\n', '99 path=a\n']) {
+			const error = await untar(paxTar(record)).catch((e: unknown) => e);
+			a.ok(error instanceof Error && error.message === 'Invalid PAX record');
+		}
+	});
+
 	it.should('keep USTAR files with the same basename distinct', async a => {
 		const first = 'a'.repeat(100);
 		const second = 'b'.repeat(100);

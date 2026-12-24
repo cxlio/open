@@ -71,6 +71,22 @@ export default spec('glob', s => {
 		isMatch(a, 'node_modules', '(dist/|node_modules)', options);
 	});
 
+	s.test('gitignore ignores blank lines', a => {
+		const options = { gitignore: true };
+		for (const patterns of [['dist/', ''], ['', 'dist/', '   ']]) {
+			isMatch(a, 'dist/app.js', patterns, options);
+			isNotMatch(a, 'src/main.ts', patterns, options);
+		}
+		for (const pattern of ['', '   ', ['', '# comment', '   ']]) {
+			isNotMatch(a, 'dist/app.js', pattern, options);
+			isNotMatch(a, 'src/main.ts', pattern, options);
+		}
+		isNotMatch(a, 'src/main.ts', '!', options);
+		isMatch(a, 'name ', 'name\\ ', options);
+		isNotMatch(a, 'name', 'name\\ ', options);
+		isMatch(a, 'src/main.ts', '');
+	});
+
 	s.test('should return true when any of the patterns match', a => {
 		isMatch(a, '.', ['.', 'foo']);
 		isMatch(a, 'a', ['a', 'foo']);

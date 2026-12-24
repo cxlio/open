@@ -22,6 +22,8 @@ function prepareGlob(glob: string, gitignore: boolean | undefined) {
 		return { glob, anchoredToRoot: false, dirOnly: false, matchesNothing: true };
 	while (glob.length > 0 && glob.endsWith(' ') && !glob.endsWith('\\ '))
 		glob = glob.slice(0, -1);
+	if (!glob)
+		return { glob, anchoredToRoot: false, dirOnly: false, matchesNothing: true };
 	glob = glob.replace(/\\ $/, ' ');
 
 	const anchoredToRoot = glob.startsWith('/');
@@ -155,6 +157,7 @@ function globToRegexString(
 						negate = !negate;
 						i++;
 					}
+					if (negate && i + 1 === len) return '(?!)';
 					if (negate)
 						return `^(?:(?!${globToRegexString(glob.slice(i + 1), {
 							matchBase,

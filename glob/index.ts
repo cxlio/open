@@ -359,13 +359,7 @@ function globToRegexString(
 	const effectiveMatchBase =
 		!!matchBase || (gitignore && !anchoredToRoot && !glob.includes('/'));
 
-	const prefix = effectiveMatchBase
-		? '(?:^|/)'
-		: anchoredToRoot
-		? '^'
-		: gitignore
-		? '^(?:.*/)?'
-		: '^';
+	const prefix = effectiveMatchBase ? '(?:^|/)' : '^';
 
 	// directory-only: match the directory itself or anything under it
 	const suffix = dirOnly ? '(?:/.*)?$' : '/?$';

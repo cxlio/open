@@ -98,6 +98,22 @@ export default spec('glob', s => {
 		isMatch(a, 'node_modules', '(dist/|node_modules)', options);
 	});
 
+	s.test('gitignore anchors patterns with an internal slash', a => {
+		const options = { gitignore: true };
+		isMatch(a, 'test/first.ts', 'test/*.ts', options);
+		isNotMatch(a, 'rx/test/first.ts', 'test/*.ts', options);
+		isMatch(a, 'rx/test/first.ts', 'rx/test/*.ts', options);
+		isMatch(a, 'rx/test/first.ts', '**/test/*.ts', options);
+	});
+
+	s.test('gitignore ignores a trailing slash when deciding where to anchor', a => {
+		const options = { gitignore: true };
+		isMatch(a, 'src/cache/a', 'src/cache/', options);
+		isNotMatch(a, 'app/src/cache/a', 'src/cache/', options);
+		isMatch(a, 'src/cache/a', 'cache/', options);
+		isMatch(a, 'app/src/cache/a', 'cache/', options);
+	});
+
 	s.test('gitignore ignores blank lines', a => {
 		const options = { gitignore: true };
 		for (const patterns of [['dist/', ''], ['', 'dist/', '   ']]) {

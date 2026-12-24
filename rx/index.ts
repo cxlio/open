@@ -503,7 +503,10 @@ export function fromAsync<T>(input: () => Promise<T>): Observable<T> {
 
 export function fromIterable<T>(input: Iterable<T>): Observable<T> {
 	return new Observable<T>(subs => {
-		for (const item of input) if (!subs.closed) subs.next(item);
+		for (const item of input) {
+			subs.next(item);
+			if (subs.closed) return;
+		}
 		subs.complete();
 	});
 }

@@ -1,4 +1,5 @@
-import { from, fromAsync, of } from '../index.js';
+import { expectLog } from './util.js';
+import { first, from, fromAsync, fromIterable, of, take } from '../index.js';
 import { spec } from '@cxl/spec';
 
 export default spec('from', s => {
@@ -46,23 +47,61 @@ export default spec('from', s => {
 			});
 		},
 	);
-	s.test('should create an observable from a generator', a => {
-		const done = a.async();
-		from(
-			(function* () {
-				yield 10;
-				yield 20;
-				yield 30;
-			})(),
-		).subscribe({
-			next(val) {
-				a.ok([10, 20, 30].includes(val));
-			},
-			complete() {
-				done();
-			},
-		});
+	function* numbers() {
+		yield 1;
+		yield 2;
+		yield 3;
+	}
+
+	s.test('should exhaust a finite generator', a => {
+		expectLog(a, from(numbers()), '(123|)');
 	});
+
+	for (const create of [from, fromIterable]) {
+		for (const [name, operator, limit, expected] of [
+			['first', first<number>(), 1, '(1|)'],
+			['take(2)', take<number>(2), 2, '(12|)'],
+		] as const) {
+			s.test(`${create.name} should close the generator on ${name}`, a => {
+				const iterator = numbers();
+				let pulls = 0,
+					returns = 0;
+				const next = iterator.next.bind(iterator);
+				const close = iterator.return.bind(iterator);
+				iterator.next = () => {
+					pulls++;
+					return next();
+				};
+				iterator.return = value => {
+					returns++;
+					return close(value);
+				};
+
+				expectLog(a, create(iterator).pipe(operator), expected);
+				a.equal(pulls, limit);
+				a.equal(returns, 1);
+			});
+		}
+	}
+
+	s.test('should report an active generator error once', a => {
+		const failure = new Error('iterator failed');
+		function* generate() {
+			yield 1;
+			throw failure;
+		}
+		let events = '';
+		fromIterable(generate()).subscribe({
+			next: value => (events += value),
+			error: err => {
+				a.equal(err, failure);
+				events += '#';
+			},
+			complete: () => (events += '|'),
+		});
+		a.equal(events, '1#');
+	});
+
 	s.test('should create an observable from a `async function()`', a => {
 		const done = a.async();
 		async function generateValue() {

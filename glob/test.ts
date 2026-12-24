@@ -36,6 +36,18 @@ export default spec('glob', s => {
 		return list.filter(i => regex.test(i));
 	}
 
+	s.test('terminal globstar respects directory boundaries', a => {
+		for (const options of [undefined, { gitignore: true }]) {
+			isNotMatch(a, 'dist-old/file', 'dist/**', options);
+			isNotMatch(a, 'distribution', 'dist/**', options);
+			isMatch(a, 'dist', 'dist/**', options);
+			isMatch(a, 'dist/', 'dist/**', options);
+			isMatch(a, 'dist/lib/a.js', 'dist/**', options);
+			isNotMatch(a, 'src/dist-old/file', 'src/dist/**', options);
+			isMatch(a, 'src/dist/file', 'src/dist/**', options);
+		}
+	});
+
 	s.test('matchBase', a => {
 		const options = { matchBase: true };
 		isMatch(a, 'config.json', 'config.json', options);

@@ -64,7 +64,9 @@ function globToRegexString(
 	if (!len) return '[\\s\\S]*';
 
 	function matchBrackets(start: number) {
-		let result = '';
+		const negated = gitignore && (glob[start] === '!' || glob[start] === '^');
+		if (negated) start++;
+		let result = negated ? '^' : '';
 		let hasSlash = false;
 		let a: number;
 
@@ -82,9 +84,12 @@ function globToRegexString(
 				}
 			} else {
 				if (ch === '/') hasSlash = true;
-				result += gitignore && a === start && ch === '!' ? '^' : ch;
+				result += ch;
 			}
 		}
+
+		if (a === len && negated && glob[start] === ']')
+			return [a, '(?!)'] as const;
 
 		return [a, `${reStr}${hasSlash ? '' : '(?!/)'}[${result}`] as const;
 	}

@@ -209,6 +209,19 @@ export default spec('glob', s => {
 		isNotMatch(a, '/', '[!0-9]', options);
 	});
 
+	s.test('gitignore treats ] after class negation as a literal member', a => {
+		const options = { gitignore: true };
+		for (const marker of ['!', '^']) {
+			const pattern = `rx/[${marker}]]*.ts`;
+			for (const path of ['rx/index.ts', 'rx/test.ts']) {
+				isMatch(a, path, pattern, options);
+				isNotMatch(a, path, `rx/[${marker}]*.ts`, options);
+			}
+			isNotMatch(a, 'rx/]file.ts', pattern, options);
+		}
+		isMatch(a, 'rx/!file.ts', 'rx/[!]*.ts');
+	});
+
 	s.test('character classes keep literal bangs', a => {
 		for (const pattern of ['[a!]', '[\\!a]']) {
 			isMatch(a, '!', pattern, { gitignore: true });

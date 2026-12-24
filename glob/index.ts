@@ -378,8 +378,8 @@ function globToRegexString(
 			: '(?:^|/)'
 		: '^';
 
-	// directory-only: match the directory itself or anything under it
-	const suffix = dirOnly ? '(?:/.*)?$' : '/?$';
+	const bareLiteral = gitignore && !/[/\\*?[(|{"]/.test(glob);
+	const suffix = dirOnly || bareLiteral ? '(?:/.*)?$' : '/?$';
 
 	return `${prefix}${reStr}${suffix}`;
 }

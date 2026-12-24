@@ -151,6 +151,37 @@ export default spec('glob', s => {
 		}
 	});
 
+	s.test('bare gitignore names match whole ancestor components', a => {
+		const options = { gitignore: true };
+		const patterns = ['node_modules', 'dist'];
+		for (const path of [
+			'dist',
+			'rx/dist',
+			'dist/glob/index.js',
+			'node_modules/typescript/package.json',
+			'rx/dist/foo.js',
+		])
+			isMatch(a, path, patterns, options);
+		for (const path of ['dist-old/a', 'app/notdist/a', 'rx/index.ts'])
+			isNotMatch(a, path, patterns, options);
+
+		isMatch(a, 'dist/a', '/dist', options);
+		isNotMatch(a, 'rx/dist/a', '/dist', options);
+		isNotMatch(a, 'rx/dist/a', '!dist', options);
+		isMatch(a, 'rx/dist-old/a', '!dist', options);
+		isNotMatch(a, 'rx/dist/a', 'dist', { matchBase: true });
+		isNotMatch(a, 'rx/dist/a', 'dist');
+	});
+
+	s.test('gitignore wildcards and internal slashes still match full endings', a => {
+		const options = { gitignore: true };
+		isMatch(a, 'rx/a.log', '*.log', options);
+		isNotMatch(a, 'rx/a.log/x', '*.log', options);
+		isMatch(a, 'app/dist', 'app/dist', options);
+		isNotMatch(a, 'app/dist/a', 'app/dist', options);
+		isNotMatch(a, 'rx/app/dist', 'app/dist', options);
+	});
+
 	s.test('gitignore', a => {
 		const options = { gitignore: true };
 		isMatch(a, 'dist', 'dist/', options);

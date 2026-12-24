@@ -898,9 +898,12 @@ export function filter<T>(fn: (val: T) => boolean): Operator<T, T> {
  * Emits only the first count values emitted by the source Observable.
  */
 export function take<T>(howMany: number) {
-	return operatorNext((subs: Subscriber<T>) => (val: T) => {
-		if (howMany-- > 0 && !subs.closed) subs.next(val);
-		if (howMany <= 0 || subs.closed) subs.complete();
+	return operatorNext((subs: Subscriber<T>) => {
+		let remaining = howMany;
+		return (val: T) => {
+			if (remaining-- > 0 && !subs.closed) subs.next(val);
+			if (remaining <= 0 || subs.closed) subs.complete();
+		};
 	});
 }
 
@@ -919,18 +922,20 @@ export function takeWhile<T>(fn: (val: T) => boolean) {
  * Delivers an EmptyError to the Observer's error callback if the Observable completes before any next notification was sent
  */
 export function first<T>() {
-	let done = false;
-	return operator<T, T>(subs => ({
-		next(val: T) {
-			if (done) return;
-			done = true;
-			subs.next(val);
-			subs.complete();
-		},
-		complete() {
-			if (!subs.closed) subs.error(new EmptyError());
-		},
-	}));
+	return operator<T, T>(subs => {
+		let done = false;
+		return {
+			next(val: T) {
+				if (done) return;
+				done = true;
+				subs.next(val);
+				subs.complete();
+			},
+			complete() {
+				if (!subs.closed) subs.error(new EmptyError());
+			},
+		};
+	});
 }
 
 /**

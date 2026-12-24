@@ -1,8 +1,59 @@
 import { cold, expectLog } from './util.js';
-import { Observable, concat, of } from '../index.js';
+import { Observable, Subject, concat, of, throwError } from '../index.js';
 import { spec } from '@cxl/spec';
 
 export default spec('concat', it => {
+	it.should('finish 10,000 synchronous sources in order before returning', a => {
+		const sources = Array.from({ length: 10000 }, (_, i) => of(i));
+		let count = 0;
+		let ordered = true;
+		let errors = 0;
+		let completions = 0;
+
+		concat(...sources).subscribe({
+			next(value) {
+				if (value !== count++) ordered = false;
+			},
+			error: () => errors++,
+			complete: () => completions++,
+		});
+
+		a.equal(errors, 0);
+		a.equal(count, sources.length);
+		a.ok(ordered);
+		a.equal(completions, 1);
+	});
+
+	it.should('wait for completion before subscribing to a synchronous tail', a => {
+		const pending = new Subject<number>();
+		let subscriptions = 0;
+		const tail = new Observable<number>(subscriber => {
+			subscriptions++;
+			subscriber.complete();
+		});
+
+		concat(of(0), pending, tail, tail).subscribe();
+		a.equal(subscriptions, 0);
+		pending.complete();
+		a.equal(subscriptions, 2);
+	});
+
+	it.should('skip later sources after error or cancellation', a => {
+		let subscriptions = 0;
+		const later = new Observable<number>(() => subscriptions++);
+		const failure = new Error('failed');
+		let caught: unknown;
+
+		concat(of(0), throwError(failure), later).subscribe({
+			error: err => (caught = err),
+		});
+		a.equal(caught, failure);
+		a.equal(subscriptions, 0);
+
+		concat(of(0), later).take(1).subscribe();
+		a.equal(subscriptions, 0);
+	});
+
 	it.should(' emit elements from multiple sources', a => {
 		const e1 = cold('-a-b-c-|');
 		const e1subs = '^      !';

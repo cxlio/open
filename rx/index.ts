@@ -459,21 +459,32 @@ export function concat(...observables: Observable<unknown>[]) {
 	return new Observable<unknown>(subscriber => {
 		let index = 0;
 		let innerSignal: Signal | undefined;
+		let advancing = false;
 
 		function onComplete() {
-			const next = observables[index++];
-			if (next && !subscriber.closed) {
-				innerSignal?.next();
+			innerSignal?.next();
+			if (!advancing) advance();
+		}
+
+		function advance() {
+			advancing = true;
+			while (!subscriber.closed) {
+				const next = observables[index++];
+				if (!next) return subscriber.complete();
+
 				next.subscribe({
 					next: subscriber.next,
 					error: subscriber.error,
 					complete: onComplete,
 					signal: (innerSignal = new Signal()),
 				});
-			} else subscriber.complete();
+				if (!innerSignal.closed) break;
+			}
+			advancing = false;
 		}
+
 		subscriber.signal.subscribe(() => innerSignal?.next());
-		onComplete();
+		advance();
 	});
 }
 

@@ -166,6 +166,30 @@ export default spec('tgz', it => {
 		}
 	});
 
+	it.should('extract padded content from a reused one-byte buffer', async a => {
+		const size = 32768 + 37;
+		const tar = binaryTar(size);
+		const extract = (end: number) => {
+			const chunk = new Uint8Array(1);
+			let offset = 0;
+			return untarStream(new ReadableStream({
+				pull(controller) {
+					chunk[0] = tar[offset++] ?? 0;
+					controller.enqueue(chunk);
+					if (offset === end) controller.close();
+				},
+			}, { highWaterMark: 0 }));
+		};
+		const files = await extract(tar.length);
+		a.equal(files.length, 2);
+		a.equal(files[0]?.content.length, size);
+		a.ok(files[0]?.content.every((byte, i) => byte === tar[512 + i]));
+		a.equal(files[1]?.path, 'sentinel/config.json');
+		a.equal(files[1]?.content[0], 97);
+		const error = await extract(512 + size).catch((e: unknown) => e);
+		a.ok(error instanceof Error && error.message === 'Truncated file');
+	});
+
 	it.should('snapshot fragments before the producer reuses a buffer', async a => {
 		const tar = binaryTar(2048);
 		for (let i = 1; i <= 4; i++) tar.fill(i, i * 512, (i + 1) * 512);

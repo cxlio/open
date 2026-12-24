@@ -95,6 +95,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 	let size = 0;
 	const fragments: Uint8Array[] = [];
 	let pending = 0;
+	let tailUsed = 0;
 	let longName: string | undefined;
 	let paxSize: number | undefined;
 	let needsMember = false;
@@ -165,8 +166,21 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 
 	function save(fragment: Uint8Array) {
 		if (!fragment.length) return;
-		fragments.push(copy(fragment));
-		pending += fragment.length;
+		const tail = fragments[fragments.length - 1];
+		if (tail && tailUsed < tail.length) {
+			const count = Math.min(fragment.length, tail.length - tailUsed);
+			tail.set(count === fragment.length ? fragment : fragment.subarray(0, count), tailUsed);
+			tailUsed += count;
+			pending += count;
+			if (count === fragment.length) return;
+			fragment = fragment.subarray(count);
+		}
+		const capacity = Math.min(expected - pending, Math.max(16384, fragment.length));
+		const block = new Uint8Array(capacity);
+		block.set(fragment);
+		fragments.push(block);
+		tailUsed = fragment.length;
+		pending += tailUsed;
 	}
 
 	const reader = stream.getReader();
@@ -183,11 +197,15 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 			const joined = new Uint8Array(expected);
 			let offset = 0;
 			for (const fragment of fragments) {
-				joined.set(fragment, offset);
-				offset += fragment.length;
+				const remaining = pending - offset;
+				const part = fragment.length > remaining
+					? fragment.subarray(0, remaining)
+					: fragment;
+				joined.set(part, offset);
+				offset += part.length;
 			}
 			joined.set(buffer.subarray(0, needed), pending);
-			fragments.length = pending = 0;
+			fragments.length = pending = tailUsed = 0;
 			consume(joined, header && size === expected ? joined : undefined);
 			buffer = buffer.subarray(needed);
 		}

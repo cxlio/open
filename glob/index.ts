@@ -46,6 +46,7 @@ function prepareGlob(glob: string, gitignore: boolean | undefined) {
 function globToRegexString(
 	glob: string,
 	{ matchBase, gitignore }: Options = {},
+	inNegation = false,
 ): string {
 	const prepared = prepareGlob(glob, gitignore);
 	if (prepared.matchesNothing) return '(?!)';
@@ -158,11 +159,14 @@ function globToRegexString(
 						i++;
 					}
 					if (negate && i + 1 === len) return '(?!)';
-					if (negate)
-						return `^(?:(?!${globToRegexString(glob.slice(i + 1), {
-							matchBase,
-							gitignore,
-						})}).*)$`;
+					if (negate) {
+						const positive = globToRegexString(
+							glob.slice(i + 1),
+							{ matchBase, gitignore },
+							true,
+						);
+						return `^(?:(?!${positive}).*)$`;
+					}
 				}
 				return true;
 			case '"':
@@ -359,7 +363,11 @@ function globToRegexString(
 	const effectiveMatchBase =
 		!!matchBase || (gitignore && !anchoredToRoot && !glob.includes('/'));
 
-	const prefix = effectiveMatchBase ? '(?:^|/)' : '^';
+	const prefix = effectiveMatchBase
+		? inNegation
+			? '(?:[\\s\\S]*/)?'
+			: '(?:^|/)'
+		: '^';
 
 	// directory-only: match the directory itself or anything under it
 	const suffix = dirOnly ? '(?:/.*)?$' : '/?$';

@@ -85,6 +85,28 @@ export default spec('glob', s => {
 		isNotMatch(a, 'app/config.json', 'config.json');
 	});
 
+	s.test('leading ! inverts basename matches at any depth', a => {
+		const cases = [
+			['*.test.ts', 'x.test.ts', true],
+			['*.test.ts', 'src/x.test.ts', true],
+			['*.test.ts', 'a/b/x.test.ts', true],
+			['*.test.ts', 'src/x.ts', false],
+			['config.json', 'app/config.json', true],
+			['config.json', 'app/otherconfig.json', false],
+		] as const;
+
+		for (const options of [{ matchBase: true }, { gitignore: true }]) {
+			for (const [pattern, path, matches] of cases) {
+				const positive = matches ? isMatch : isNotMatch;
+				const negative = matches ? isNotMatch : isMatch;
+				positive(a, path, pattern, options);
+				negative(a, path, '!' + pattern, options);
+				positive(a, path, '!!' + pattern, options);
+			}
+		}
+		isMatch(a, 'app/config.json', '!config.json');
+	});
+
 	s.test('gitignore', a => {
 		const options = { gitignore: true };
 		isMatch(a, 'dist', 'dist/', options);

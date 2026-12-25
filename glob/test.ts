@@ -74,6 +74,32 @@ export default spec('glob', s => {
 		}
 	});
 
+	s.test('terminal globstars in alternatives respect directory boundaries', a => {
+		for (const options of [undefined, { gitignore: true }]) {
+			for (const pattern of ['{dist/**,lib/**}', '@(dist/**|lib/**)']) {
+				for (const dir of ['dist', 'lib']) {
+					isMatch(a, dir, pattern, options);
+					isMatch(a, `${dir}/file`, pattern, options);
+					isMatch(a, `${dir}/sub/file`, pattern, options);
+					isNotMatch(a, `${dir}-old`, pattern, options);
+				}
+				isNotMatch(a, 'dist/.env', pattern, options);
+				isNotMatch(a, 'lib/sub/.hidden/file', pattern, options);
+
+				const suffix = pattern + '/end';
+				isMatch(a, 'dist/end', suffix, options);
+				isMatch(a, 'lib/sub/dir/end', suffix, options);
+				isNotMatch(a, 'dist-old/end', suffix, options);
+				isNotMatch(a, 'lib/sub/dir/other', suffix, options);
+			}
+
+			for (const path of ['foo', 'foo/bar', 'foo/bar/baz'])
+				isMatch(a, path, 'foo{,/**}', options);
+			for (const path of ['foo-old', 'foo/.hidden'])
+				isNotMatch(a, path, 'foo{,/**}', options);
+		}
+	});
+
 	s.test('directory wildcards respect segment starts in alternatives', a => {
 		for (const options of [undefined, { gitignore: true }]) {
 			const hidden = 'packages/.cache/index.ts';

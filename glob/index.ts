@@ -289,6 +289,8 @@ function globToRegexString(
 		}
 	}
 
+	const terminalGlobstar = '(?:[^/.][^/]*/)*(?:[^/.][^/]*)?';
+
 	function parseSeparator(c: string, la: string | undefined) {
 		switch (c) {
 			case '|':
@@ -306,12 +308,15 @@ function globToRegexString(
 					const next = glob[i + 3];
 					if (next === undefined) reStr += '(?:/|$)';
 					else if (
-						next === '|' ||
-						(inGroup && (next === ',' || next === '}')) ||
-						(inParens && next === ')')
-					)
-						reStr += '/?';
-					else reStr += '/';
+						!inQuotes &&
+						(next === '|' ||
+							(inGroup && (next === ',' || next === '}')) ||
+							(inParens && next === ')'))
+					) {
+						reStr += `(?:/${terminalGlobstar})?`;
+						lastSeparator = i;
+						i += 2;
+					} else reStr += '/';
 				} else reStr += '/';
 				isStartOfPath = true;
 				return true;
@@ -334,7 +339,7 @@ function globToRegexString(
 				(glob[i - 1] === '/' || !glob[i - 1])
 			) {
 				if (glob[i + 3]) reStr += '(?:[^/.][^/]*(?:/|$))*';
-				else if (!glob[i + 2]) reStr += '(?:[^/.][^/]*/?)*';
+				else if (!glob[i + 2]) reStr += terminalGlobstar;
 				else reStr += '(?:[^/.][^/]*/)*';
 				i += 2;
 				return;

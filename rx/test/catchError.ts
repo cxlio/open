@@ -17,6 +17,56 @@ import {
 import { spec } from '@cxl/spec';
 
 export default spec('catchError', it => {
+	for (const timing of ['synchronous', 'delayed']) {
+		it.should(`forward a ${timing} replacement failure once`, a => {
+			const done = a.async();
+			const failure = new Error('replacement');
+			const values: string[] = [];
+			const errors: unknown[] = [];
+			let selections = 0;
+			let completions = 0;
+			let teardowns = 0;
+			const delayed = timing === 'delayed';
+			const replacement = delayed
+				? observable<string>(subscriber => {
+						Promise.resolve().then(() => {
+							subscriber.next('fallback');
+							subscriber.error(failure);
+						}).catch(done);
+					})
+				: throwError(failure);
+
+			let closed = false;
+			concat(of('first'), throwError('source'))
+				.pipe(
+					catchError(() =>
+						++selections === 1
+							? replacement.finalize(() => teardowns++)
+							: EMPTY,
+					),
+				)
+				.finalize(() => {
+					closed = true;
+				})
+				.subscribe({
+					next: value => values.push(value),
+					error: error => errors.push(error),
+					complete: () => completions++,
+				});
+
+			Promise.resolve().then(() => {
+				a.equal(selections, 1);
+				a.equalValues(values, delayed ? ['first', 'fallback'] : ['first']);
+				a.equal(errors.length, 1);
+				a.equal(errors[0], failure);
+				a.equal(completions, 0);
+				a.ok(closed);
+				a.equal(teardowns, 1);
+				done();
+			}).catch(done);
+		});
+	}
+
 	it.should('catch error and replace with a cold Observable', a => {
 		const e1 = cold('--a--b--#       ');
 		const e2 = cold('-1-2-3-|');

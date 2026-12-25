@@ -1015,6 +1015,11 @@ export function catchError<T, O>(
 				try {
 					if (subscriber.closed) return;
 					const result = selector(err, source);
+					if (subscriber.signal.closed) return;
+					if (!Object.is(result, source)) {
+						result.subscribe(subscriber);
+						return;
+					}
 					signal?.next();
 					signal = new Signal();
 					result.subscribe({ ...observer, signal });

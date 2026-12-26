@@ -1255,20 +1255,22 @@ export function shareReplay<T>(bufferSize?: number): Operator<T, T> {
  */
 export function share<T>(): Operator<T, T> {
 	return (source: Observable<T>) => {
-		let subject: Reference<T>;
-		let subscriptionCount = 0;
-
-		function complete() {
-			if (--subscriptionCount === 0) subject.signal.next();
-		}
+		let current: { subject: Reference<T>; count: number } | undefined;
 
 		return observable<T>(subs => {
-			subs.signal.subscribe(complete);
-			if (subscriptionCount++ === 0) {
-				subject = ref<T>();
-				subject.subscribe(subs);
-				source.subscribe(subject);
-			} else subject.subscribe(subs);
+			if (!current || current.subject.closed)
+				current = { subject: ref<T>(), count: 0 };
+
+			const connection = current;
+			const first = connection.count++ === 0;
+			subs.signal.subscribe(() => {
+				if (--connection.count === 0) {
+					if (current === connection) current = undefined;
+					connection.subject.signal.next();
+				}
+			});
+			connection.subject.subscribe(subs);
+			if (first) source.subscribe(connection.subject);
 		});
 	};
 }

@@ -1,5 +1,12 @@
 import { cold, expectLog } from './util.js';
-import { Observable, share, of } from '../index.js';
+import {
+	Observable,
+	share,
+	of,
+	catchError,
+	type Subscriber,
+	type Subscription,
+} from '../index.js';
 import { spec } from '@cxl/spec';
 
 export default spec('share', it => {
@@ -71,5 +78,72 @@ export default spec('share', it => {
 		expectLog(a, shared, expected);
 		expectLog(a, shared, expected);
 		a.equal(source.subscriptions, sourceSubs);
+	});
+
+	for (const [mode, expected] of [
+		['catchError', 'ok,done'],
+		['error', 'error,ok,done'],
+		['complete', 'first,complete,ok,done'],
+	] as const) {
+		it.should(`restart on immediate resubscription via ${mode}`, a => {
+			let starts = 0;
+			const events: string[] = [];
+			const shared = new Observable<string>(s => {
+				if (++starts === 1 && mode !== 'complete')
+					return s.error('failed');
+				s.next(starts === 1 ? 'first' : 'ok');
+				s.complete();
+			}).pipe(share());
+			const observer = {
+				next: (v: string) => events.push(v),
+				error: () => events.push('unexpected error'),
+				complete: () => events.push('done'),
+			};
+
+			if (mode === 'catchError')
+				shared.pipe(catchError(() => shared)).subscribe(observer);
+			else
+				shared.subscribe({
+					...observer,
+					[mode]: () => {
+						events.push(mode);
+						shared.subscribe(observer);
+					},
+				});
+
+			a.equal(starts, 2);
+			a.equal(events.join(), expected);
+		});
+	}
+
+	it.should('keep overlapping retries connected after the original error', a => {
+		const runs: Subscriber<string>[] = [];
+		const releases: number[] = [];
+		const retries: Subscription[] = [];
+		const events: string[] = [];
+		const shared = new Observable<string>(s => {
+			const run = runs.push(s);
+			s.signal.subscribe(() => releases.push(run));
+		}).pipe(share());
+
+		for (const id of ['a', 'b'])
+			shared.subscribe({
+				error: err => {
+					events.push(id + String(err));
+					retries.push(shared.subscribe(v => events.push(id + v)));
+				},
+			});
+
+		runs[0]?.error('failed');
+		a.equal(events.join(), 'afailed,bfailed');
+		a.equal(runs.length, 2);
+		a.equal(releases.join(), '1');
+		runs[1]?.next('ok');
+		retries[0]?.unsubscribe();
+		a.equal(releases.join(), '1');
+		runs[1]?.next('again');
+		a.equal(events.join(), 'afailed,bfailed,aok,bok,bagain');
+		retries[1]?.unsubscribe();
+		a.equal(releases.join(), '1,2');
 	});
 });

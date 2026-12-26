@@ -160,23 +160,30 @@ function normalizePath(path: string) {
 	return path.replace(/\\/g, '/').replace(/^\.\//, '');
 }
 
-function resolveCoveragePath(path: string, paths: Iterable<string>) {
-	const normalized = normalizePath(path).replace(/^\/+/, '');
-	let match: string | undefined;
+function coverageKey(path: string) {
+	return normalizePath(path).replace(/^\/+/, '');
+}
 
+function resolveCoveragePath(path: string, paths: Set<string>) {
+	const key = coverageKey(path);
+	if (paths.has(key)) return key;
+
+	let suffix: string | undefined;
+	let prefixed: string | undefined;
 	for (const candidate of paths) {
-		const relativeCandidate = candidate.replace(/^\/+/, '');
 		if (
-			(normalized === relativeCandidate ||
-				normalized.endsWith(`/${relativeCandidate}`) ||
-				relativeCandidate.endsWith(`/${normalized}`)) &&
-			(!match || relativeCandidate.length > match.replace(/^\/+/, '').length)
+			key.endsWith(`/${candidate}`) &&
+			(!suffix || candidate.length > suffix.length)
 		) {
-			match = candidate;
+			suffix = candidate;
+		} else if (
+			candidate.endsWith(`/${key}`) &&
+			(!prefixed || candidate.length < prefixed.length)
+		) {
+			prefixed = candidate;
 		}
 	}
-
-	return match ?? normalizePath(path);
+	return suffix ?? prefixed ?? key;
 }
 
 function generateCoverageReport(
@@ -200,7 +207,7 @@ function generateCoverageReport(
 	const filtered = new Map<string, TestCoverage>();
 	const expected = options?.expectedCoverageFiles;
 	const expectedPaths = expected
-		? new Set(expected.map(file => normalizePath(file.url)))
+		? new Set(expected.map(file => coverageKey(file.url)))
 		: undefined;
 	const ignoreRegex = /\/node_modules\//;
 	for (const script of coverage) {
@@ -218,7 +225,7 @@ function generateCoverageReport(
 	}
 
 	for (const file of expected ?? []) {
-		const path = resolveCoveragePath(file.url, filtered.keys());
+		const path = coverageKey(file.url);
 		if (
 			!isTestCoverageFile(file.url) &&
 			!filtered.has(path)

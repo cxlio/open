@@ -2356,6 +2356,44 @@ export default spec('managed proxy fixture', async s => {
 			a.equal(report.summary.coverage?.blockCoveragePct, 62.5);
 		});
 
+		it.should('keep root and nested index coverage distinct', async a => {
+			const paths = ['index.js', 'lib/index.js'];
+			const file = (url: string, count: number) => ({
+				url,
+				functions: [
+					{
+						functionName: '',
+						isBlockCoverage: true,
+						ranges: [range(0, 100, count)],
+					},
+				],
+			});
+
+			for (const prefix of ['', '/dist/pkg/']) {
+				const expectedCoverageFiles = paths.map(path => file(prefix + path, 0));
+				const runs = [paths, paths.toReversed(), ...paths.map(path => [path])];
+				for (const executed of runs) {
+					const report = await generateReport(
+						suite,
+						executed.map(path => file(path, 1)),
+						{ expectedCoverageFiles },
+					);
+					const totals = report.summary.coverage;
+					a.equal(totals?.fileTotal, 2);
+					a.equal(totals?.blockTotal, 200);
+					a.equal(totals?.blockCovered, executed.length * 100);
+					a.equal(totals?.functionTotal, 2);
+					a.equal(totals?.functionCovered, executed.length);
+					for (const path of paths) {
+						const covered = executed.includes(path);
+						const url = covered ? path : prefix + path;
+						const entry = report.coverage?.find(item => item.url === url);
+						a.equal(entry?.blockCovered, covered ? 100 : 0);
+					}
+				}
+			}
+		});
+
 		it.should('exclude files outside expected coverage', async a => {
 			const report = await generateReport(
 				suite,

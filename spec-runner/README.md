@@ -6,7 +6,7 @@ A test runner CLI that supports node and browser testing, baseline updates, cove
 
 ## Project Details
 
--   Branch Version: [0.5.6](https://npmjs.com/package/@cxl/spec-runner/v/0.5.6)
+-   Branch Version: [0.5.7](https://npmjs.com/package/@cxl/spec-runner/v/0.5.7)
 -   License: GPL-3.0
 -   Documentation: [Link](https://cxlio.github.io/docs/@cxl/spec-runner)
 -   Report Issues: [Github](https://github.com/cxlio/open/issues)

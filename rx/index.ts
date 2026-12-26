@@ -284,11 +284,18 @@ export class Subject<T, ErrorT = unknown> extends Observable<T> {
 	 * and marks the Subject as closed.
 	 */
 	complete(): void {
-		if (!this.closed) {
-			this.closed = true;
-			Array.from(this.observers).forEach(s => s.complete());
-			this.observers.clear();
+		if (this.closed) return;
+		this.closed = true;
+		let failure: { error: unknown } | undefined;
+		for (const s of Array.from(this.observers)) {
+			try {
+				s.complete();
+			} catch (error) {
+				failure ??= { error };
+			}
 		}
+		this.observers.clear();
+		if (failure) throw failure.error;
 	}
 
 	protected onSubscribe(subscriber: Subscriber<T>): void {

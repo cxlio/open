@@ -1,4 +1,4 @@
-import { Subject, subject, Subscriber } from '../index.js';
+import { finalize, Subject, subject, Subscriber } from '../index.js';
 import { spec } from '@cxl/spec';
 
 export default spec('Subject', s => {
@@ -51,6 +51,48 @@ export default spec('Subject', s => {
 		subject.subscribe(b => a.equal(b, c));
 		subject.next(c);
 	});
+
+	for (const source of ['complete', 'finalize'])
+		s.test(`finishes all listeners when ${source} throws`, a => {
+			const subject = new Subject<number>();
+			const events: string[] = [];
+			const failure = new Error('first');
+			const fail = () => {
+				throw failure;
+			};
+			const first =
+				source === 'complete'
+					? subject.subscribe({ complete: fail })
+					: subject.pipe(finalize(fail)).subscribe();
+			const second = subject.subscribe({
+				complete() {
+					throw new Error('second');
+				},
+			});
+			const last = subject
+				.pipe(finalize(() => events.push('cleanup')))
+				.subscribe({
+					next: () => events.push('next'),
+					complete: () => events.push('complete'),
+				});
+
+			let caught: unknown;
+			try {
+				subject.complete();
+			} catch (error) {
+				caught = error;
+			}
+			a.equal(caught, failure);
+			a.equalValues(events, ['complete', 'cleanup']);
+			a.ok(subject.closed);
+			for (const sub of [first, second, last])
+				a.ok((sub as Subscriber<number>).closed);
+
+			subject.complete();
+			subject.next(1);
+			subject.subscribe({ complete: () => events.push('late') });
+			a.equalValues(events, ['complete', 'cleanup', 'late']);
+		});
 
 	s.test('subscribe', it => {
 		it.should('clean out unsubscribed subscribers', a => {

@@ -1,5 +1,5 @@
 import { cold, expectLog } from './util.js';
-import { EMPTY, EmptyError, Subject, of, first } from '../index.js';
+import { EMPTY, EmptyError, Subject, type Subscriber, of, first } from '../index.js';
 import { spec } from '@cxl/spec';
 
 export default spec('first', a => {
@@ -28,10 +28,37 @@ export default spec('first', a => {
 		for (const log of logs) a.equal(log.events, '1|');
 	});
 
-	a.should('report EmptyError for an empty source', a => {
+	a.should('complete when next completes the source', a => {
+		const source = new Subject<number>();
+		let events = '';
+		const sub = source.pipe(first()).subscribe({
+			next(value) {
+				events += value;
+				source.complete();
+			},
+			error: () => (events += '#'),
+			complete: () => (events += '|'),
+		});
+
+		source.next(42);
+		a.equal(events, '42|');
+		a.ok((sub as Subscriber<number>).closed);
+	});
+
+	a.should('forward a source error before the first value', a => {
+		const source = new Subject<number>();
+		const failure = new Error('source failure');
 		let error: unknown;
-		EMPTY.pipe(first()).subscribe({ error: err => (error = err) });
-		a.ok(error instanceof EmptyError);
+		source.pipe(first()).subscribe({ error: err => (error = err) });
+		source.error(failure);
+		a.equal(error, failure);
+	});
+
+	a.should('report EmptyError for an empty source', a => {
+		const errors: unknown[] = [];
+		EMPTY.pipe(first()).subscribe({ error: err => errors.push(err) });
+		a.equal(errors.length, 1);
+		a.ok(errors[0] instanceof EmptyError);
 	});
 
 	// Test: Emit only the first value of an observable with multiple values

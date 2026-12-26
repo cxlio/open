@@ -1044,7 +1044,7 @@ export function first<T>() {
 				subs.complete();
 			},
 			complete() {
-				if (!subs.closed) subs.error(new EmptyError());
+				if (!done && !subs.closed) subs.error(new EmptyError());
 			},
 		};
 	});

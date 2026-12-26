@@ -440,6 +440,7 @@ export class BehaviorSubject<T> extends Subject<T> {
 	}
 
 	next(val: T) {
+		if (this.closed) return;
 		this.currentValue = val;
 		super.next(val);
 	}
@@ -534,6 +535,7 @@ export class Reference<T> extends Subject<T> {
 	}
 
 	next(val: T) {
+		if (this.closed) return;
 		this.$value = val;
 		return super.next(val);
 	}

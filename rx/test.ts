@@ -515,6 +515,49 @@ export default spec('rx', suite => {
 			});
 		}),
 
+		spec('Closed subject values', s => {
+			for (const end of ['complete', 'error'] as const) {
+				for (const type of ['BehaviorSubject', 'Reference']) {
+					s.test(`${type} keeps its last value on ${end}`, a => {
+						const subject = type === 'Reference' ? ref<number>() : be(0);
+						const events: (number | string)[] = [];
+						function terminate(event: string) {
+							events.push(event);
+							subject.next(2);
+							a.equal(subject.value, 1);
+						}
+						subject.subscribe({
+							next(value) {
+								events.push(value);
+								a.equal(subject.value, value);
+							},
+							complete: () => terminate('complete'),
+							error: () => terminate('error'),
+						});
+						subject.next(1);
+						if (end === 'complete') subject.complete();
+						else subject.error('failure');
+						subject.next(3);
+						a.equal(subject.value, 1);
+						a.equal(events.join(), type === 'Reference' ? `1,${end}` : `0,1,${end}`);
+					});
+				}
+
+				s.test(`Empty Reference stays uninitialized on ${end}`, a => {
+					const subject = ref<number>();
+					function checkEmpty() {
+						subject.next(1);
+						a.equal(subject.hasValue, false);
+						a.throws(() => subject.value);
+					}
+					subject.subscribe({ complete: checkEmpty, error: checkEmpty });
+					if (end === 'complete') subject.complete();
+					else subject.error('failure');
+					checkEmpty();
+				});
+			}
+		}),
+
 		spec('BehaviorSubject', s => {
 			s.test('BehaviorSubject#constructor', function (a) {
 				let c = 1;

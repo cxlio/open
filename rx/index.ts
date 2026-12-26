@@ -298,7 +298,7 @@ export class Subject<T, ErrorT = unknown> extends Observable<T> {
 				lastError;
 			for (const s of Array.from(this.observers))
 				try {
-					s.error(e);
+					if (!s.closed) s.error(e);
 				} catch (e) {
 					shouldThrow = true;
 					lastError = e;

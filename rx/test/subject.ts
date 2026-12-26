@@ -1,4 +1,13 @@
-import { finalize, Subject, subject, Subscriber } from '../index.js';
+import {
+	combineLatest,
+	finalize,
+	merge,
+	ReplaySubject,
+	Subject,
+	subject,
+	Subscriber,
+	zip,
+} from '../index.js';
 import { spec } from '@cxl/spec';
 
 export default spec('Subject', s => {
@@ -16,6 +25,53 @@ export default spec('Subject', s => {
 		c++;
 		s.next(c);
 	});
+
+	class DebugSubject extends Subject<unknown> {
+		observers = new Set<Subscriber<unknown>>();
+	}
+
+	for (const combine of [merge, zip, combineLatest])
+		s.test(`${combine.name} handles a shared source error once`, a => {
+			const source = new DebugSubject();
+			const failure = new Error('source');
+			const errors: unknown[] = [];
+			const sub = combine(source, source).subscribe({
+				error: e => errors.push(e),
+			});
+
+			source.error(failure);
+
+			a.equal(errors.length, 1);
+			a.equal(errors[0], failure);
+			a.ok((sub as Subscriber<unknown>).closed);
+			a.equal(source.observers.size, 0);
+		});
+
+	for (const Source of [Subject, ReplaySubject])
+		s.test(`${Source.name} skips a sibling removed during error delivery`, a => {
+			const source = new Source<number>();
+			const failure = new Error('source');
+			const calls: string[] = [];
+			source.subscribe({
+				error: e => {
+					a.equal(e, failure);
+					calls.push('A');
+					removed.unsubscribe();
+				},
+			});
+			const removed = source.subscribe({ error: () => calls.push('B') });
+			source.subscribe({
+				error: e => {
+					a.equal(e, failure);
+					calls.push('C');
+				},
+			});
+
+			source.error(failure);
+			source.error(new Error('again'));
+			source.complete();
+			a.equalValues(calls, ['A', 'C']);
+		});
 
 	s.test('Subject finishes delivery before rethrowing', a => {
 		const subject = new Subject<number>();
@@ -153,10 +209,6 @@ export default spec('Subject', s => {
 
 	s.test('subscribe', it => {
 		it.should('clean out unsubscribed subscribers', a => {
-			class DebugSubject extends Subject<unknown> {
-				observers = new Set<Subscriber<unknown>>();
-			}
-
 			const subject = new DebugSubject();
 			const sub1 = subject.subscribe();
 			const sub2 = subject.subscribe();
@@ -402,17 +454,26 @@ export default spec('Subject', s => {
 			subject.next('b');
 			a.equalValues(results, ['a', error]);
 		});
-		it.should(
-			'throw exception if any of the observers error handler throws an error',
-			a => {
-				const subject = new Subject<number>();
-				subject.subscribe({
-					error: _ => {
-						throw 'Test Error';
-					},
-				});
-				a.throws(() => subject.error(''), 'Test Error');
-			},
-		);
+		it.should('finish error delivery before rethrowing a handler failure', a => {
+			const source = new Subject<number>();
+			const failure = new Error('handler');
+			const original = new Error('source');
+			let received;
+			source.subscribe({
+				error: () => {
+					throw failure;
+				},
+			});
+			source.subscribe({ error: e => (received = e) });
+
+			let caught;
+			try {
+				source.error(original);
+			} catch (e) {
+				caught = e;
+			}
+			a.equal(caught, failure);
+			a.equal(received, original);
+		});
 	});
 });

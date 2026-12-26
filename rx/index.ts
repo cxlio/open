@@ -955,17 +955,21 @@ export function mergeMap<T, T2>(project: (val: T) => ObservableInput<T2>) {
 
 export function concatMap<T, T2>(project: (val: T) => ObservableInput<T2>) {
 	return operator<T, T2>(subscriber => {
-		const outerSignal = new Signal();
 		let innerSignal: Signal | undefined;
 		let innerSubscription: Subscription | undefined;
 		const queue: T[] = [];
 		let completed = false;
 		let active = false;
 		let draining = false;
+		let drainFailure: { error: unknown } | undefined;
 		const idle = () => !active && !subscriber.closed;
 
 		const cleanUp = () => {
-			innerSignal?.next();
+			try {
+				innerSignal?.next();
+			} catch (error) {
+				drainFailure ??= { error };
+			}
 			innerSignal = undefined;
 			innerSubscription = undefined;
 			active = false;
@@ -1002,17 +1006,21 @@ export function concatMap<T, T2>(project: (val: T) => ObservableInput<T2>) {
 					if (active) innerSubscription = subscription;
 				}
 				if (completed && idle()) subscriber.complete();
+			} catch (error) {
+				drainFailure ??= { error };
 			} finally {
 				if (processed === queue.length) queue.length = 0;
 				else if (processed) queue.splice(0, processed);
 				draining = false;
 			}
+			if (drainFailure) {
+				const { error } = drainFailure;
+				drainFailure = undefined;
+				throw error;
+			}
 		};
 
-		subscriber.signal.subscribe(() => {
-			innerSignal?.next();
-			outerSignal.next();
-		});
+		subscriber.signal.subscribe(() => innerSignal?.next());
 
 		return {
 			next(val: T) {
@@ -1024,7 +1032,6 @@ export function concatMap<T, T2>(project: (val: T) => ObservableInput<T2>) {
 				completed = true;
 				drain();
 			},
-			signal: outerSignal,
 			unsubscribe: () => innerSubscription?.unsubscribe(),
 		};
 	});

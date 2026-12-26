@@ -1,8 +1,108 @@
-import { from, of, subject, type Subscription } from '../index.js';
+import { from, observable, of, subject, type Subscription } from '../index.js';
 import { cold, expectLog } from './util.js';
 import { spec } from '@cxl/spec';
 
 export default spec('concatMap', it => {
+	for (const mode of [
+		'synchronous',
+		'pending',
+		'cancelled',
+		'queued failure',
+		'both failures',
+	])
+		it.should(`drain after cleanup throws: ${mode}`, a => {
+			const failure = new Error('cleanup failed');
+			const queuedFailure = new Error('queued cleanup failed');
+			const pending = mode === 'pending' || mode === 'cancelled';
+			let finish!: () => void;
+			let cleanups = 0;
+			const first = observable<number>(subscriber => {
+				finish = subscriber.complete;
+				subscriber.signal.subscribe(() => {
+					cleanups++;
+					if (mode !== 'queued failure') throw failure;
+				});
+			});
+			const second = subject<number>();
+			const projected: number[] = [];
+			const values: number[] = [];
+			const errors: unknown[] = [];
+			let completed = 0;
+			const sub: Subscription & { closed?: boolean } = of(1, 2, 3)
+				.concatMap(i => {
+					projected.push(i);
+					if (i === 1) return first;
+					if (i === 2 && pending) return second;
+					if (i === 2 && (mode === 'queued failure' || mode === 'both failures'))
+						return observable<number>(subscriber => {
+							subscriber.signal.subscribe(() => {
+								throw queuedFailure;
+							});
+							subscriber.next(i);
+							subscriber.complete();
+						});
+					return of(i);
+				})
+				.subscribe({
+					next: value => values.push(value),
+					error: error => errors.push(error),
+					complete: () => completed++,
+				});
+
+			let caught: unknown;
+			try {
+				finish();
+			} catch (error) {
+				caught = error;
+			}
+			a.ok(caught === (mode === 'queued failure' ? queuedFailure : failure));
+			if (pending) {
+				a.equal(projected.join(), '1,2');
+				a.equal(completed, 0);
+				if (mode === 'cancelled') sub.unsubscribe();
+				second.next(2);
+				second.complete();
+			}
+
+			const cancelled = mode === 'cancelled';
+			a.equal(cleanups, 1);
+			a.equal(projected.join(), cancelled ? '1,2' : '1,2,3');
+			a.equal(values.join(), cancelled ? '' : '2,3');
+			a.equal(errors.length, 0);
+			a.equal(completed, cancelled ? 0 : 1);
+			a.ok(sub.closed);
+		});
+
+	for (const failInner of [true, false])
+		it.should(`preserve the first failure when finalize throws (inner failure: ${failInner})`, a => {
+			const innerError = new Error('inner');
+			const finalError = new Error('final');
+			let finish!: () => void;
+			let finalized = 0;
+			const first = observable<number>(subscriber => {
+				finish = subscriber.complete;
+				subscriber.signal.subscribe(() => {
+					if (failInner) throw innerError;
+				});
+			});
+			of(1, 2)
+				.concatMap(i => (i === 1 ? first : of(i)))
+				.finalize(() => {
+					finalized++;
+					throw finalError;
+				})
+				.subscribe();
+
+			let caught: unknown;
+			try {
+				finish();
+			} catch (error) {
+				caught = error;
+			}
+			a.ok(caught === (failInner ? innerError : finalError));
+			a.equal(finalized, 1);
+		});
+
 	it.should('drain 10000 queued values synchronously in order', a => {
 		const gate = subject<number>();
 		const values: number[] = [];

@@ -377,8 +377,9 @@ interface FigureDeadlines {
 }
 
 interface PagePool {
+	multipleEntries: boolean;
 	results: JsonResult[];
-	outputs?: Map<string, Set<string>>;
+	outputs: Map<string, Set<string>>;
 	figureDeadlines?: FigureDeadlines;
 	next(): [number, string] | undefined;
 	snapshot(page: Page, session: CDPSession): Promise<void>;
@@ -586,7 +587,7 @@ async function runPage(
 	await page.exposeFunction('__cxlRunner', cxlRunner);
 	if (app.browserUrl) await page.goto(app.browserUrl);
 	const session = await page.createCDPSession();
-	if (outputs) {
+	if (pool.multipleEntries) {
 		await session.send('Emulation.setFocusEmulationEnabled', { enabled: true });
 	} else await page.bringToFront();
 	await page.setRequestInterception(true);
@@ -635,7 +636,8 @@ async function runPages(
 	const start = performance.now();
 	const count = Math.min(entries.length, concurrency);
 	const results: JsonResult[] = [];
-	const outputs = entries.length > 1 ? new Map<string, Set<string>>() : undefined;
+	const multipleEntries = entries.length > 1;
+	const outputs = new Map<string, Set<string>>();
 	const cleanup: (() => Promise<void>)[] = [];
 	const servers = new Map<string | undefined, ReturnType<typeof virtualFileServer>>();
 	const jobs = entries.entries();
@@ -648,7 +650,7 @@ async function runPages(
 		const workers = await interceptWorkers(
 			browser, app, servers, cleanup,
 		);
-		const pool: PagePool = { outputs, next, results, snapshot: workers.snapshot, figureDeadlines };
+		const pool: PagePool = { multipleEntries, outputs, next, results, snapshot: workers.snapshot, figureDeadlines };
 		const pages = await Promise.all(
 			Array.from({ length: count }, async () => {
 				const context = count === 1
@@ -678,7 +680,7 @@ async function runPages(
 			: generateCoverage([await workers.collect()], app);
 		const first = results[0];
 		if (!first) throw new Error('No suite results.');
-		const suite = outputs ? {
+		const suite = multipleEntries ? {
 			name: 'Browser suites',
 			tests: results.filter(test => !test.skipped),
 			only: [],

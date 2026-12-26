@@ -438,6 +438,23 @@ export default spec('suite', s => {
 		}
 	});
 
+	fixtureTest('figure baseline rejects duplicate destinations within one entry', async (a, signal) => {
+		const { path, check, clean } = await figureFixture(a, 'refs', signal);
+		try {
+			await writeFile(path('a.js'), `import { spec } from '../../spec/index.js';
+export default spec('suite', s => {
+	s.figure('sample', '<div style="height:16px;background:red"></div>');
+	s.figure('/sample', '<div style="height:16px;background:blue"></div>');
+	s.figure('other', '<div style="height:16px;background:blue"></div>');
+});`);
+			a.ok((await check(false, true)).includes('Duplicate figure output'));
+			a.equal(await pixel(path('refs/sample.png')), 'ff0000');
+			a.equal(await pixel(path('refs/other.png')), '0000ff');
+		} finally {
+			await clean();
+		}
+	});
+
 	fixtureTest('figure baseline parallel evidence', async (a, signal) => {
 		const { path, entry, check, clean } = await figureFixture(a, 'refs', signal);
 		try {

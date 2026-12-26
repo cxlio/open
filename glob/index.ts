@@ -395,7 +395,7 @@ function globToRegexString(
 		);
 	}
 
-	function parseDoubleStar(directStart: boolean) {
+	function parseDoubleStar() {
 		const next = glob[i + 2];
 		const boundary = currentBoundary();
 		const root = boundary === 'root';
@@ -420,7 +420,7 @@ function globToRegexString(
 		} else {
 			if (!i) reStr += '/?';
 			const start = reStr.length;
-			reStr += directStart
+			reStr += boundary !== 'embedded'
 				? `(?:[^./][^/]*)${next ? '?(?:/$)?' : '/?'}`
 				: `[^/]*${next ? '(?:/$)?' : '/?'}`;
 			if (terminal)
@@ -440,8 +440,8 @@ function globToRegexString(
 			return;
 		}
 		if (la === '(') return;
+		if (la === '*') return parseDoubleStar();
 		const directStart = glob[i - 1] === '/' || !glob[i - 1];
-		if (la === '*') return parseDoubleStar(directStart);
 		const segmentStar = segmentChar + '*';
 		if (la === '/') {
 			reStr += segmentStar + '/';

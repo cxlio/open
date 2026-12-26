@@ -217,8 +217,21 @@ export default spec('glob', s => {
 			isNotMatch(a, 'src/a/b', 'src{README,**}', options);
 			isNotMatch(a, 'a/b', 'README|"**"', options);
 		}
-		isNotMatch(a, 'a/b.ts', '{**,README}.ts');
-		isNotMatch(a, 'a/b.ts', '(README|**).ts');
+	});
+
+	s.test('suffixed globstar alternatives respect segment starts', a => {
+		for (const prefix of ['', 'src/']) {
+			for (const group of ['{**,README}', '{README,**}', '(**|README)', '(README|**)']) {
+				const pattern = prefix + group + '.ts';
+				isNotMatch(a, prefix + '.env.ts', pattern);
+				isNotMatch(a, prefix + 'a/b.ts', pattern);
+				isMatch(a, prefix + 'README.ts', pattern);
+				isMatch(a, prefix + 'a.b.ts', pattern);
+				isMatch(a, prefix + '.ts', pattern);
+			}
+			isMatch(a, prefix + '.env.ts', prefix + '{**,.env}.ts');
+			isMatch(a, prefix + 'ui.v2.ts', prefix + 'ui(**|README).ts');
+		}
 	});
 
 	s.test('terminal globstars in alternatives respect directory boundaries', a => {

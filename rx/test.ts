@@ -723,6 +723,44 @@ export default spec('rx', suite => {
 				});
 			});
 
+			for (const size of [0, 1, Infinity]) {
+				for (const end of ['complete', 'error']) {
+					a.should(`ignore writes after ${end} with buffer size ${size}`, a => {
+						const subject = new ReplaySubject<number>(size);
+						const original = new Error('original');
+						const terminal = end === 'error' ? original : 'complete';
+						function listen() {
+							const events: unknown[] = [];
+							subject.subscribe({
+								next: value => events.push(value),
+								error: err => events.push(err),
+								complete: () => events.push('complete'),
+							});
+							return events;
+						}
+
+						const active = listen();
+						subject.next(1);
+						subject.next(2);
+						if (end === 'error') subject.error(original);
+						else subject.complete();
+						subject.next(3);
+						subject.error(new Error('later'));
+						subject.complete();
+
+						function check(events: unknown[], values: number[]) {
+							a.equal(events.length, values.length + 1);
+							values.forEach((value, i) => a.equal(events[i], value));
+							a.equal(events[values.length], terminal);
+						}
+						check(active, [1, 2]);
+						const history = size === 0 ? [] : [1, 2].slice(-size);
+						check(listen(), history);
+						check(listen(), history);
+					});
+				}
+			}
+
 			a.should('replay values and complete', a => {
 				const done = a.async();
 				const subject = new ReplaySubject<number>();

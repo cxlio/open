@@ -395,11 +395,13 @@ export class ReplaySubject<T, ErrorT = unknown> extends Subject<T, ErrorT> {
 	}
 
 	error(val: ErrorT) {
+		if (this.closed) return;
 		this.lastError = val;
 		super.error(val);
 	}
 
 	next(val: T) {
+		if (this.closed) return;
 		if (this.bufferSize === 0) return super.next(val);
 		if (this.buffer.length === this.bufferSize) this.buffer.shift();
 

@@ -89,6 +89,56 @@ export default spec('publishLast', it => {
 		a.equal(teardowns, 1);
 	});
 
+	for (const outcome of ['completion', 'failure', 'restart']) {
+		it.should(`handle ${outcome} after the first listener leaves`, a => {
+			const input = subject<number>();
+			const failure = new Error('source failed');
+			let starts = 0;
+			let stops = 0;
+			const published = new Observable<number>(subscriber => {
+				starts++;
+				subscriber.signal.subscribe(() => stops++);
+				input.subscribe(subscriber);
+			}).pipe(publishLast());
+
+			function listen() {
+				const events: unknown[] = [];
+				const sub: Subscription & { closed?: boolean } = published.subscribe({
+					next: value => events.push(value),
+					error: error => events.push(error),
+					complete: () => events.push('complete'),
+				});
+				return { events, sub };
+			}
+
+			const first = listen();
+			let current = listen();
+			input.next(1);
+			first.sub.unsubscribe();
+			a.equal(stops, 0);
+			if (outcome === 'restart') {
+				current.sub.unsubscribe();
+				a.equal(stops, 1);
+				current = listen();
+			} else input.next(2);
+			a.equal(current.events.length, 0);
+			if (outcome === 'failure') input.error(failure);
+			else input.complete();
+
+			for (const { events, sub } of [current, listen()]) {
+				a.ok(sub.closed);
+				if (outcome === 'failure') {
+					a.equal(events.length, 1);
+					a.equal(events[0], failure);
+				} else if (outcome === 'restart') a.equalValues(events, ['complete']);
+				else a.equalValues(events, [2, 'complete']);
+			}
+			a.equal(first.events.length, 0);
+			a.equal(starts, outcome === 'restart' ? 2 : 1);
+			a.equal(stops, starts);
+		});
+	}
+
 	it.should('multicast one observable to multiple observers', a => {
 		const results1: number[] = [];
 		const results2: number[] = [];

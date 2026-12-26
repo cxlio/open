@@ -1125,22 +1125,30 @@ export function share<T>(): Operator<T, T> {
 export function publishLast<T>(): Operator<T, T> {
 	return (source: Observable<T>) => {
 		const subject = new Subject<T>();
-		let sourceSubscription: Subscription | undefined;
-		let lastValue: T;
-		let hasEmitted = false;
+		let refCount = 0;
+		let lastValue: T | typeof Undefined = Undefined;
 		let ready = false;
 		let failure: { error: unknown } | undefined;
 
 		return observable<T>(subs => {
 			if (failure) return subs.error(failure.error);
 			if (ready) {
-				subs.next(lastValue);
-				subs.complete();
-			} else subject.subscribe(subs);
+				if (lastValue !== Undefined) subs.next(lastValue);
+				return subs.complete();
+			}
 
-			sourceSubscription ??= source.subscribe({
+			refCount++;
+			subs.signal.subscribe(() => {
+				if (--refCount === 0) {
+					if (!ready) lastValue = Undefined;
+					subject.signal.next();
+				}
+			});
+			subject.subscribe(subs);
+			if (refCount !== 1 || subs.closed) return;
+			if (subject.signal.closed) subject.signal = new Signal();
+			source.subscribe({
 				next: val => {
-					hasEmitted = true;
 					lastValue = val;
 				},
 				error(error) {
@@ -1149,10 +1157,10 @@ export function publishLast<T>(): Operator<T, T> {
 				},
 				complete() {
 					ready = true;
-					if (hasEmitted) subject.next(lastValue);
+					if (lastValue !== Undefined) subject.next(lastValue);
 					subject.complete();
 				},
-				signal: subs.signal,
+				signal: subject.signal,
 			});
 		});
 	};

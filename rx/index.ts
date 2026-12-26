@@ -381,6 +381,8 @@ export class BehaviorSubject<T> extends Subject<T> {
 	}
 }
 
+type ReplayCursor<T> = { index: number; pending?: T[] };
+
 /**
  * A variant of Subject that "replays" or emits old values to new subscribers.
  * It buffers a set number of values and will emit those values immediately to any
@@ -388,6 +390,7 @@ export class BehaviorSubject<T> extends Subject<T> {
  */
 export class ReplaySubject<T, ErrorT = unknown> extends Subject<T, ErrorT> {
 	private buffer: T[] = [];
+	private replays?: ReplayCursor<T>[];
 	private lastError: ErrorT | typeof Undefined = Undefined;
 
 	constructor(public readonly bufferSize: number = Infinity) {
@@ -403,23 +406,42 @@ export class ReplaySubject<T, ErrorT = unknown> extends Subject<T, ErrorT> {
 	next(val: T) {
 		if (this.closed) return;
 		if (this.bufferSize === 0) return super.next(val);
+		if (this.replays?.length)
+			for (const replay of this.replays) {
+				replay.pending ??= this.buffer.slice(replay.index);
+				replay.pending.push(val);
+			}
 		if (this.buffer.length === this.bufferSize) this.buffer.shift();
-
 		this.buffer.push(val);
 		return super.next(val);
 	}
 
 	protected onSubscribe(subscriber: Subscriber<T>) {
-		if (!this.closed) super.onSubscribe(subscriber);
+		if (!this.buffer.length && !this.closed)
+			return super.onSubscribe(subscriber);
 
-		this.buffer.some(val => {
-			subscriber.next(val);
-			return subscriber.closed;
-		});
-		if (subscriber.closed) return;
+		const bounded = !this.closed && this.bufferSize !== Infinity;
+		const replay: ReplayCursor<T> = { index: 0 };
+		if (bounded) (this.replays ??= []).push(replay);
+		try {
+			for (const value of this.buffer) {
+				replay.index++;
+				subscriber.next(value);
+				if (subscriber.closed) return;
+				if (replay.pending) break;
+			}
+			if (replay.pending)
+				for (const value of replay.pending) {
+					subscriber.next(value);
+					if (subscriber.closed) return;
+				}
+		} finally {
+			if (bounded) this.replays?.pop();
+		}
 		if (this.lastError !== Undefined)
 			subscriber.error(storedValue<ErrorT>(this.lastError));
 		else if (this.closed) subscriber.complete();
+		else super.onSubscribe(subscriber);
 	}
 }
 

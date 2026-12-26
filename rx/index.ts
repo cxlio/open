@@ -111,7 +111,10 @@ export function Subscriber<T>(
 	};
 
 	cancellation = observer.signal?.subscribe(unsubscribe);
-	if (result.closed) releaseCancellation();
+	if (result.closed) {
+		releaseCancellation();
+		return result;
+	}
 
 	function releaseCancellation() {
 		const registration = cancellation;

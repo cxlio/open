@@ -3,7 +3,10 @@ import {
 	EMPTY,
 	Signal,
 	Subject,
+	defer,
 	finalize,
+	fromAsync,
+	fromIterable,
 	observable,
 	publishLast,
 	shareReplay,
@@ -11,6 +14,68 @@ import {
 } from '../index.js';
 
 export default spec('Signal', it => {
+	it.should('skip producer startup when already cancelled', a => {
+		const signal = new Signal();
+		signal.next();
+		let starts = 0;
+		let events = 0;
+		const record = () => events++;
+		function* items() {
+			yield ++starts;
+		}
+		const sources = [
+			observable<number>(sub => sub.next(++starts)),
+			fromAsync(async () => ++starts),
+			fromIterable(items()),
+			defer<number>(() => {
+				starts++;
+				throw new Error('unexpected startup');
+			}),
+		];
+		for (const source of sources) {
+			const subscription = source.subscribe({
+				signal,
+				next: record,
+				error: record,
+				complete: record,
+			});
+			a.equal(Reflect.get(subscription, 'closed'), true);
+			a.equal(starts, 0);
+			a.equal(events, 0);
+		}
+	});
+
+	it.should('start and stop a live producer once', a => {
+		const signal = new Signal();
+		let starts = 0;
+		let stops = 0;
+		let emit!: () => void;
+		let values = 0;
+		observable<void>(sub => {
+			starts++;
+			emit = () => sub.next();
+			sub.signal.subscribe(() => stops++);
+		}).subscribe({ signal, next: () => values++ });
+		emit();
+		a.equal(starts, 1);
+		a.equal(stops, 0);
+		signal.next();
+		signal.next();
+		emit();
+		a.equal(stops, 1);
+		a.equal(values, 1);
+	});
+
+	it.should('deliver a live defer factory error once', a => {
+		const failure = new Error('factory');
+		const errors: unknown[] = [];
+		defer(() => {
+			throw failure;
+		}).subscribe({ signal: new Signal(), error: e => errors.push(e) });
+		a.equal(errors.length, 1);
+		a.equal(errors[0], failure);
+	});
+
 	it.should('release finished registrations while a sibling stays live', a => {
 		const cancel = new Signal();
 		let registrations = 0;

@@ -2282,6 +2282,44 @@ export default spec('managed proxy fixture', async s => {
 			},
 		];
 
+		const script = (url: string, count: number) => ({
+			url,
+			functions: [
+				{ functionName: '', isBlockCoverage: true, ranges: [range(0, 100, count)] },
+			],
+		});
+
+		for (const separator of ['/', '\\']) {
+			it.should('exclude root and nested node_modules using ' + separator, async a => {
+				const dependency = ['node_modules', 'pkg', 'index.js'].join(separator);
+				const report = await generateReport(
+					suite,
+					[
+						script('app.js', 1),
+						script(dependency, 0),
+						script('lib' + separator + dependency, 0),
+					],
+					{ entryFile: 'suite.js' },
+				);
+				const totals = report.summary.coverage;
+				a.equal(report.coverage?.[0]?.url, 'app.js');
+				a.equal(totals?.fileTotal, 1);
+				a.equal(totals?.functionCovered, 1);
+				a.equal(totals?.functionTotal, 1);
+				a.equal(totals?.blockCovered, 100);
+				a.equal(totals?.blockTotal, 100);
+				a.equal(totals?.functionCoveragePct, 100);
+				a.equal(totals?.blockCoveragePct, 100);
+			});
+		}
+
+		it.should('count directories named node_modules_backup', async a => {
+			const url = 'node_modules_backup/index.js';
+			const report = await generateReport(suite, [script(url, 1)]);
+			a.equal(report.coverage?.[0]?.url, url);
+			a.equal(report.summary.coverage?.fileTotal, 1);
+		});
+
 		it.should('exclude test entry from coverage summary', async a => {
 			const report = await generateReport(suite, coverage, {
 				entryFile: './test.js',

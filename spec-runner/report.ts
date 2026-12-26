@@ -209,15 +209,16 @@ function generateCoverageReport(
 	const expectedPaths = expected
 		? new Set(expected.map(file => coverageKey(file.url)))
 		: undefined;
-	const ignoreRegex = /\/node_modules\//;
+	const ignoreRegex = /(?:^|\/)node_modules(?:\/|$)/;
 	for (const script of coverage) {
 		const url = script.url;
+		const normalized = normalizePath(url);
+		if (ignoreRegex.test(normalized)) continue;
 		const path = expectedPaths
 			? resolveCoveragePath(url, expectedPaths)
-			: normalizePath(url);
+			: normalized;
 		if (
 			(!expectedPaths || expectedPaths.has(path)) &&
-			!ignoreRegex.test(url) &&
 			!isTestCoverageFile(url)
 		) {
 			filtered.set(path, script);

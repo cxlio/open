@@ -1289,8 +1289,18 @@ export function publishLast<T>(): Operator<T, T> {
 				},
 				complete() {
 					ready = true;
-					if (lastValue !== Undefined) subject.next(lastValue);
-					subject.complete();
+					let deliveryFailure: { error: unknown } | undefined;
+					try {
+						if (lastValue !== Undefined) subject.next(lastValue);
+					} catch (error) {
+						deliveryFailure = { error };
+					}
+					try {
+						subject.complete();
+					} catch (error) {
+						deliveryFailure ??= { error };
+					}
+					if (deliveryFailure) throw deliveryFailure.error;
 				},
 				signal: subject.signal,
 			});

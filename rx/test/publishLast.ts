@@ -1,5 +1,5 @@
 import { cold, expectLog } from './util.js';
-import { Observable, publishLast, subject, type Subscription } from '../index.js';
+import { Observable, publishLast, subject, type Signal, type Subscription } from '../index.js';
 import { spec } from '@cxl/spec';
 
 export default spec('publishLast', it => {
@@ -29,6 +29,45 @@ export default spec('publishLast', it => {
 		expectLog(a, o3, expected3);
 
 		a.equal(source.subscriptions, sourceSubs);
+	});
+
+	it.should('complete remaining listeners when final delivery throws', a => {
+		const input = subject<number>();
+		const failure = new Error('listener failed');
+		let starts = 0;
+		const published = new Observable<number>(subscriber => {
+			starts++;
+			input.subscribe(subscriber);
+		}).pipe(publishLast());
+		const first: Subscription & { closed?: boolean } = published.subscribe(() => {
+			throw failure;
+		});
+		const events: unknown[] = [];
+		const second: Subscription & { closed?: boolean; signal?: Signal } = published.subscribe({
+			next: value => events.push(value),
+			complete: () => events.push('complete'),
+		});
+		second.signal?.subscribe(() => events.push('teardown'));
+
+		input.next(42);
+		let caught: unknown;
+		try {
+			input.complete();
+		} catch (error) {
+			caught = error;
+		}
+		a.equal(caught, failure);
+		a.ok(first.closed);
+		a.ok(second.closed);
+		a.equalValues(events, [42, 'complete', 'teardown']);
+
+		const late: unknown[] = [];
+		published.subscribe({
+			next: value => late.push(value),
+			complete: () => late.push('complete'),
+		});
+		a.equalValues(late, [42, 'complete']);
+		a.equal(starts, 1);
 	});
 
 	it.should('multicast an empty source', a => {

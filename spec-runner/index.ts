@@ -117,7 +117,7 @@ const start = program({}, async ({ log }) => {
 		parseArgv(parameters);
 	const config: SpecRunner = {
 		entryFile: $[0] || './test.js',
-		additionalEntries: rest.node ? undefined : $.slice(1),
+		additionalEntries: $.slice(1),
 		concurrency: concurrency === undefined ? undefined : Number(concurrency),
 		updateBaselines: false,
 		ignoreCoverage: false,

@@ -1494,6 +1494,41 @@ await run({
 		}
 	});
 
+	s.test('Node CLI entries', async a => {
+		const dir = await mkdtemp(join(import.meta.dirname, 'node-cli-'));
+		const cli = (...args: string[]) => runFailingCli(
+			['--node', '--ignoreCoverage', ...args], [], process.env, 5000, dir,
+		);
+		const marker = join(dir, 'loaded');
+		try {
+			for (const file of ['passing.js', 'test.js'])
+				await writeFile(join(dir, file), `import { spec } from '@cxl/spec';
+import { writeFileSync } from 'node:fs';
+writeFileSync('loaded', '${file}');
+export default spec('passing', s => s.ok(true));`);
+
+			for (const args of [
+				['passing.js', 'missing.js'],
+				['--concurrency', '2', 'passing.js'],
+			]) {
+				const { code, stderr } = await cli(...args);
+				a.equal(code, 1);
+				a.ok(stderr.includes('Multiple entries and --concurrency require the browser runner.'), stderr);
+				a.equal(existsSync(marker), false);
+				a.equal(existsSync(join(dir, 'test-report.json')), false);
+				a.equal(existsSync(join(dir, 'test-report.html')), false);
+			}
+
+			for (const args of [['passing.js'], []]) {
+				const { code, stderr } = await cli(...args);
+				a.equal(code, undefined, stderr);
+				a.equal(await readFile(marker, 'utf8'), args[0] ?? 'test.js');
+			}
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
 	s.test('failure pagination', async a => {
 		const dir = await mkdtemp(join(tmpdir(), 'cxl-spec-runner-'));
 		try {
@@ -1506,7 +1541,7 @@ await run({
 import { writeFileSync } from 'node:fs';
 writeFileSync(${JSON.stringify(marker)}, '');
 export default spec('failure fixture', s => {
-	const count = process.argv.includes('--fiveFailures') ? 5 : 7;
+	const count = process.env.FIVE_FAILURES === '1' ? 5 : 7;
 	for (let i = 1; i <= count; i++) s.test(\`case \${i}\`, a => a.ok(false, \`failure \${i}\`));
 });`,
 			);
@@ -1560,10 +1595,10 @@ export default spec('failure fixture', s => {
 			a.ok(allFailures.stderr.includes('failure 7'), allFailures.stderr);
 			a.equal(allFailures.stderr.includes('Showing failures'), false);
 
-			const fiveFailures = await runFailingCli([
-				...args,
-				'--fiveFailures',
-			]);
+			const fiveFailures = await runFailingCli(args, [], {
+				...process.env,
+				FIVE_FAILURES: '1',
+			});
 			a.ok(fiveFailures.stderr.includes('failure 5'));
 			a.equal(fiveFailures.stderr.includes('Showing failures'), false);
 

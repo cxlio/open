@@ -348,20 +348,37 @@ export default spec('tgz', it => {
 	}
 
 	const longPath = 'é'.repeat(260) + '\nfile';
-	for (const [records, path] of [
-		['11 mtime=1\n', 'first/config.json'],
-		[`11 mtime=1\n535 path=${longPath}\n11 atime=2\n`, longPath],
+	for (const [records, time, path = 'first/config.json'] of [
+		['11 mtime=1\n', 1000],
+		[`17 mtime=123.456\n535 path=${longPath}\n11 atime=2\n`, 123456, longPath],
+		['11 mtime=0\n', 0],
+		['17 mtime=-1.2349\n', -1234],
+		['16 mtime=1.0019\n', 1001],
+		['11 atime=2\n', 7000],
+		['13 mtime=bad\n', 7000],
+		['23 mtime=8640000000001\n', 7000],
+		['11 mtime=1\n', undefined],
 	] as const) {
-		it.should(`extract files after ${encoder.encode(records).length} bytes of PAX metadata`, async a => {
-			const tar = paxTar(records);
+		it.should(`apply PAX metadata only to the next entry (expected ms: ${time ?? 'skipped'}, ${records.slice(0, 16).trim()})`, async a => {
+			const entries = configTar('first', 'second');
+			entries[146] = 55;
+			entries[1024 + 146] = 50;
+			if (time === undefined) {
+				entries[156] = 53;
+				entries[134] = 48;
+				entries.copyWithin(512, 1024);
+			}
+			const tar = paxTar(records, 'x', entries);
+			const expected = [['second/config.json', 98, 2000]];
+			if (time !== undefined) expected.unshift([path, 97, time]);
 			for (const files of [
 				await untar(tar),
 				await untarStream(chunksOf(tar, 137)),
 				await tgz(chunksOf(tar, 137).pipeThrough(new CompressionStream('gzip'))),
 			])
 				a.equalValues(
-					files.map(f => [f.path, ...f.content]),
-					[[path, 97], ['second/config.json', 98]],
+					files.map(f => [f.path, ...f.content, f.lastModified.getTime()]),
+					expected,
 				);
 		});
 	}

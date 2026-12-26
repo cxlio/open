@@ -34,10 +34,19 @@ function string(
 	return new TextDecoder(type).decode(buffer.slice(start, i));
 }
 
+function paxTime(value: string) {
+	const match = /^([+-]?\d+)(?:\.(\d+))?$/.exec(value);
+	if (!match) return;
+	const millis = (match[2] ?? '').slice(0, 3).padEnd(3, '0');
+	const date = new Date(Number(match[1] + millis));
+	if (Number.isFinite(date.getTime())) return date;
+}
+
 function parsePax(data: Uint8Array) {
 	const decoder = new TextDecoder();
 	let path: string | undefined;
 	let size: number | undefined;
+	let lastModified: Date | undefined;
 	let start = 0;
 	while (start < data.length) {
 		const space = data.indexOf(32, start);
@@ -54,6 +63,7 @@ function parsePax(data: Uint8Array) {
 		const record = decoder.decode(data.subarray(space + 1, end - 1));
 		if (record.indexOf('=') < 1) throw new Error('Invalid PAX record');
 		if (record.startsWith('path=')) path = record.slice(5);
+		else if (record.startsWith('mtime=')) lastModified = paxTime(record.slice(6));
 		else if (record.startsWith('size=')) {
 			const value = record.slice(5);
 			size = Number(value);
@@ -62,7 +72,7 @@ function parsePax(data: Uint8Array) {
 		}
 		start = end;
 	}
-	return { path, size };
+	return { path, size, lastModified };
 }
 
 /* 
@@ -98,6 +108,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 	let tailUsed = 0;
 	let longName: string | undefined;
 	let paxSize: number | undefined;
+	let paxModified: Date | undefined;
 	let needsMember = false;
 
 	function checkEnd(block?: Uint8Array) {
@@ -116,7 +127,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 			if (header) {
 				if (header === 'L') longName = string(buffer, 0, size);
 				else if (header === 'x')
-					({ path: longName, size: paxSize } = parsePax(buffer.subarray(0, size)));
+					({ path: longName, size: paxSize, lastModified: paxModified } = parsePax(buffer.subarray(0, size)));
 				else if (typeof header === 'object')
 					result.push({
 						...header,
@@ -147,7 +158,8 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 				if (/(^|[\\/])\.\.([\\/]|$)/.test(path))
 					throw new Error(`Invalid path: ${path}`);
 
-				const lastModified = new Date(parseInt(string(buffer, 136, 12), 8) * 1000);
+				const lastModified =
+					paxModified ?? new Date(parseInt(string(buffer, 136, 12), 8) * 1000);
 
 				if (isMetadata(type)) {
 					header = type;
@@ -155,6 +167,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 				} else {
 					needsMember = false;
 					paxSize = undefined;
+					paxModified = undefined;
 					if (regular) header = { path, lastModified };
 				}
 				if (header) expected = pad512(size);

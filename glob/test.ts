@@ -180,6 +180,26 @@ export default spec('glob', s => {
 		}
 	});
 
+	s.test('directory-only globstar alternatives match like arrays', a => {
+		for (const branches of [['README', '**/'], ['**/', 'README']]) {
+			const expected = globToRegex(branches);
+			const pipe = branches.join('|');
+			for (const pattern of [pipe, `{${branches.join(',')}}`, `(${pipe})`]) {
+				const actual = globToRegex(pattern);
+				for (const path of ['README', 'a.ts', 'src/a.ts', 'src/lib/', '.tmp/', 'src/.tmp/'])
+					a.ok(actual.test(path) === expected.test(path), `${pattern}: ${path}`);
+			}
+		}
+		const scoped = 'src/({**/,README}|LICENSE)';
+		isMatch(a, 'src/lib/sub/', scoped);
+		isNotMatch(a, 'src/lib/a.ts', scoped);
+		for (const pattern of ['**/index.ts', '({**/,lib/}|src/)index.ts']) {
+			isMatch(a, 'index.ts', pattern);
+			isMatch(a, 'src/lib/index.ts', pattern);
+			isNotMatch(a, 'src/lib/other.ts', pattern);
+		}
+	});
+
 	s.test('standalone globstar alternatives match like arrays', a => {
 		for (const options of [undefined, { gitignore: true }]) {
 			for (const branches of [['README', '**'], ['**', 'README']]) {

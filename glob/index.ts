@@ -138,7 +138,7 @@ function globToRegexString(
 	let branchStart = 0;
 	type Boundary = 'root' | 'segment' | 'embedded';
 	const groupBoundaries: { boundary: Boundary; pending: number }[] = [];
-	const pendingStars: { start: number; end: number; root: boolean }[] = [];
+	const pendingStars: { start: number; end: number; replacement: string }[] = [];
 	let modifierIndex = -2;
 	let groupEnd = -2;
 
@@ -331,7 +331,8 @@ function globToRegexString(
 		}
 	}
 
-	const terminalGlobstar = '(?:[^/.][^/]*/)*(?:[^/.][^/]*)?';
+	const directoryGlobstar = '(?:[^/.][^/]*/)*';
+	const terminalGlobstar = directoryGlobstar + '(?:[^/.][^/]*)?';
 
 	function endsAlternative(next: string | undefined) {
 		return (
@@ -377,8 +378,8 @@ function globToRegexString(
 	function groupAlternatives() {
 		let result = '';
 		let offset = 0;
-		for (const { start, end, root } of pendingStars) {
-			result += reStr.slice(offset, start) + (root ? '/?' : '') + terminalGlobstar;
+		for (const { start, end, replacement } of pendingStars) {
+			result += reStr.slice(offset, start) + replacement;
 			offset = end;
 		}
 		result += reStr.slice(offset);
@@ -401,7 +402,15 @@ function globToRegexString(
 		const terminal = boundary !== 'embedded' && (!next || endsAlternative(next));
 		if (next === '/' && boundary !== 'embedded') {
 			if (root) reStr += '/?';
-			reStr += glob[i + 3] ? '(?:[^/.][^/]*(?:/|$))*' : '(?:[^/.][^/]*/)*';
+			const afterSlash = glob[i + 3];
+			const directoryOnly = !afterSlash || (!gitignore && endsAlternative(afterSlash));
+			if (directoryOnly && !groupBoundaries.length) reStr += directoryGlobstar;
+			else {
+				const start = reStr.length;
+				reStr += '(?:[^/.][^/]*(?:/|$))*';
+				if (directoryOnly)
+					pendingStars.push({ start, end: reStr.length, replacement: directoryGlobstar });
+			}
 			i += 2;
 			return;
 		}
@@ -414,7 +423,12 @@ function globToRegexString(
 			reStr += directStart
 				? `(?:[^./][^/]*)${next ? '?(?:/$)?' : '/?'}`
 				: `[^/]*${next ? '(?:/$)?' : '/?'}`;
-			if (terminal) pendingStars.push({ start, end: reStr.length, root });
+			if (terminal)
+				pendingStars.push({
+					start,
+					end: reStr.length,
+					replacement: (root ? '/?' : '') + terminalGlobstar,
+				});
 		}
 		i++;
 	}

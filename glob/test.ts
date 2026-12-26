@@ -36,6 +36,38 @@ export default spec('glob', s => {
 		return list.filter(i => regex.test(i));
 	}
 
+	s.test('wildcards after optional prefixes exclude leading dots', a => {
+		const visible = [
+			'package.json',
+			'package-lock.json',
+			'project.json',
+			'tsconfig.json',
+		];
+		const hidden = '.prettierrc.json';
+		for (const options of [undefined, { gitignore: true }]) {
+			for (const pattern of ['?(package)*.json', '{package,}*.json']) {
+				for (const file of visible) isMatch(a, file, pattern, options);
+				isNotMatch(a, hidden, pattern, options);
+			}
+			isNotMatch(a, hidden, '?(a)?(b)*.json', options);
+			isNotMatch(a, hidden, '*?(package)*.json', options);
+			isNotMatch(a, hidden, '*?(package)?prettierrc.json', options);
+			isNotMatch(a, hidden, '*@(x|?(package)*.json)', options);
+			const paths = 'src{/,/generated/}?(package)*.json';
+			isNotMatch(a, 'src/.env.json', paths, options);
+			isMatch(a, 'src/generated/package.v2.json', paths, options);
+			const nested = 'src/?(package)*.json';
+			isNotMatch(a, 'src/.env.json', nested, options);
+			isMatch(a, 'src/package.v2.json', nested, options);
+
+			const single = '?(package)?prettierrc.json';
+			isNotMatch(a, hidden, single, options);
+			isMatch(a, 'xprettierrc.json', single, options);
+			isMatch(a, 'package.prettierrc.json', single, options);
+			isMatch(a, hidden, '.*.json', options);
+		}
+	});
+
 	s.test('*? excludes leading dots but allows internal dots', a => {
 		for (const options of [undefined, { gitignore: true }]) {
 			isNotMatch(a, '.env', '*?*', options);

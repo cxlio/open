@@ -140,6 +140,7 @@ function globToRegexString(
 	const groupBoundaries: { boundary: Boundary; pending: number }[] = [];
 	const pendingStars: { start: number; end: number; root: boolean }[] = [];
 	let modifierIndex = -2;
+	let groupEnd = -2;
 
 	function currentBoundary(start = i): Boundary {
 		if (glob[start - 1] === '/') return 'segment';
@@ -156,6 +157,7 @@ function globToRegexString(
 	}
 
 	function closeGroup(next: string | undefined) {
+		groupEnd = i;
 		const group = groupBoundaries.pop();
 		if (group && next && !endsAlternative(next))
 			pendingStars.length = group.pending;
@@ -249,7 +251,11 @@ function globToRegexString(
 			case '?':
 				if (la !== '(') {
 					if (!glob[i - 1] || glob[i - 1] === '/') reStr += '[^/.]';
-					else if (glob[i - 1] === '*' || startsAlternative())
+					else if (
+						glob[i - 1] === '*' ||
+						groupEnd === i - 1 ||
+						startsAlternative()
+					)
 						reStr += segmentChar;
 					else reStr += '[^/]';
 					isStartOfPath = false;
@@ -434,7 +440,8 @@ function globToRegexString(
 					? '(?:[^./][^/]*)(?:/$)?'
 					: `(?:[^./][^/]*)${la ? '?(?:/$)?' : '/?'}`;
 		else {
-			reStr += startsAlternative() ? segmentStar : '[^/]*';
+			if (groupEnd === i - 1) reStr += `(?:${segmentChar}[^/]*)?`;
+			else reStr += startsAlternative() ? segmentStar : '[^/]*';
 			reStr += la ? '(?:/$)?' : '/?';
 		}
 		isStartOfPath = false;

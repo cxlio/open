@@ -920,26 +920,35 @@ export function concatMap<T, T2>(project: (val: T) => ObservableInput<T2>) {
  */
 export function exhaustMap<T, T2>(project: (value: T) => ObservableInput<T2>) {
 	return operator<T, T2>(subscriber => {
-		let ready = true;
+		let active: Signal | undefined;
+		let listening = false;
 		let sourceCompleted = false;
 		return {
 			next(val: T) {
-				if (ready) {
-					ready = false;
-					from(project(val)).subscribe({
-						next: subscriber.next,
-						error: subscriber.error,
-						complete() {
-							ready = true;
-							if (sourceCompleted) subscriber.complete();
-						},
-						signal: subscriber.signal,
+				if (active) return;
+				const signal = new Signal();
+				active = signal;
+				if (!listening) {
+					listening = true;
+					subscriber.signal.subscribe(() => {
+						const current = active;
+						active = undefined;
+						current?.next();
 					});
 				}
+				from(project(val)).subscribe({
+					next: subscriber.next,
+					error: subscriber.error,
+					complete() {
+						active = undefined;
+						if (sourceCompleted) subscriber.complete();
+					},
+					signal,
+				});
 			},
 			complete() {
 				sourceCompleted = true;
-				if (ready) subscriber.complete();
+				if (!active) subscriber.complete();
 			},
 		};
 	});

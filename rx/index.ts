@@ -995,7 +995,7 @@ export function concatMap<T, T2>(project: (val: T) => ObservableInput<T2>) {
 			});
 		};
 
-		const drain = () => {
+		const drain = (fromNext = false) => {
 			if (draining) return;
 			draining = true;
 			let processed = 0;
@@ -1008,12 +1008,17 @@ export function concatMap<T, T2>(project: (val: T) => ObservableInput<T2>) {
 				}
 				if (completed && idle()) subscriber.complete();
 			} catch (error) {
+				if (fromNext && !subscriber.closed) throw error;
 				drainFailure ??= { error };
 			} finally {
 				if (processed === queue.length) queue.length = 0;
 				else if (processed) queue.splice(0, processed);
 				draining = false;
 			}
+			if (!fromNext || subscriber.closed) reportFailure();
+		};
+
+		const reportFailure = () => {
 			if (drainFailure) {
 				const { error } = drainFailure;
 				drainFailure = undefined;
@@ -1021,17 +1026,19 @@ export function concatMap<T, T2>(project: (val: T) => ObservableInput<T2>) {
 			}
 		};
 
+		subscriber.signal.subscribe(() => {
+			if (!draining) reportFailure();
+		});
 		subscriber.signal.subscribe(() => innerSignal?.next());
 
 		return {
 			next(val: T) {
 				queue.push(val);
-				if (!active) drain();
+				if (!active) drain(true);
 			},
-			error: subscriber.error,
 			complete() {
 				completed = true;
-				drain();
+				if (!active) drain();
 			},
 			unsubscribe: () => innerSubscription?.unsubscribe(),
 		};

@@ -3,6 +3,59 @@ import { cold, expectLog } from './util.js';
 import { spec } from '@cxl/spec';
 
 export default spec('concatMap', it => {
+	it.should('finish synchronous emissions before throwing cleanup failure', a => {
+		const failure = new Error('cleanup failed');
+		const events: unknown[] = [];
+		let caught: unknown;
+		try {
+			of(1, 2)
+				.concatMap(i =>
+					observable<number>(subscriber => {
+						subscriber.signal.subscribe(() => {
+							if (i === 1) throw failure;
+						});
+						subscriber.next(i);
+						subscriber.complete();
+					}),
+				)
+				.subscribe({
+					next: value => events.push(value),
+					error: error => events.push(error),
+					complete: () => events.push('complete'),
+				});
+		} catch (error) {
+			caught = error;
+		}
+		a.equal(events.join(), '1,2,complete');
+		a.ok(caught === failure);
+	});
+
+	it.should('preserve synchronous cleanup failure during cancellation', a => {
+		const first = new Error('first');
+		const second = new Error('second');
+		const cleaned: number[] = [];
+		const sub = of(1, 2)
+			.concatMap(i =>
+				observable<number>(subscriber => {
+					subscriber.signal.subscribe(() => {
+						cleaned.push(i);
+						throw i === 1 ? first : second;
+					});
+					if (i === 1) subscriber.complete();
+				}),
+			)
+			.subscribe();
+
+		let caught: unknown;
+		try {
+			sub.unsubscribe();
+		} catch (error) {
+			caught = error;
+		}
+		a.equal(cleaned.join(), '1,2');
+		a.ok(caught === first);
+	});
+
 	for (const mode of [
 		'synchronous',
 		'pending',

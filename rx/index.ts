@@ -324,15 +324,20 @@ export class Signal extends Observable<void> {
 	}
 
 	next(): void {
-		if (!this.closed) {
-			this.closed = true;
-			for (const s of Array.from(this.observers))
-				if (!s.closed) {
-					s.next();
-					s.complete();
-				}
-			this.observers.clear();
+		if (this.closed) return;
+		this.closed = true;
+		let failure: { error: unknown } | undefined;
+		for (const s of Array.from(this.observers)) {
+			if (s.closed) continue;
+			try {
+				s.next();
+				s.complete();
+			} catch (error) {
+				failure ??= { error };
+			}
 		}
+		this.observers.clear();
+		if (failure) throw failure.error;
 	}
 }
 

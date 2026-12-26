@@ -35,6 +35,7 @@ import finalizeSuite from './test/finalize.js';
 import zipSuite from './test/zip.js';
 import selectSuite from './test/select.js';
 import shareSuite from './test/share.js';
+import signalSuite from './test/signal.js';
 import replayCapacitySuite from './test/replayCapacity.js';
 import shareReplaySuite from './test/shareReplay.js';
 import subjectSuite from './test/subject.js';
@@ -82,6 +83,7 @@ export default spec('rx', suite => {
 		ignoreElementsSuite,
 		selectSuite,
 		shareSuite,
+		signalSuite,
 		replayCapacitySuite,
 		shareReplaySuite,
 		switchMapSuite,

@@ -408,13 +408,16 @@ export class ReplaySubject<T, ErrorT = unknown> extends Subject<T, ErrorT> {
 	}
 
 	protected onSubscribe(subscriber: Subscriber<T>) {
-		this.observers.add(subscriber);
+		if (!this.closed) super.onSubscribe(subscriber);
 
-		this.buffer.forEach(val => subscriber.next(val));
+		this.buffer.some(val => {
+			subscriber.next(val);
+			return subscriber.closed;
+		});
+		if (subscriber.closed) return;
 		if (this.lastError !== Undefined)
 			subscriber.error(storedValue<ErrorT>(this.lastError));
 		else if (this.closed) subscriber.complete();
-		subscriber.signal.subscribe(() => this.observers.delete(subscriber));
 	}
 }
 

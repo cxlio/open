@@ -1,5 +1,5 @@
 import { spec } from '@cxl/spec';
-import { ReplaySubject, Subject, shareReplay } from '../index.js';
+import { ReplaySubject, Subject, shareReplay, take } from '../index.js';
 
 export default spec('Replay capacity', it => {
 	for (const api of ['ReplaySubject', 'shareReplay']) {
@@ -11,6 +11,52 @@ export default spec('Replay capacity', it => {
 			const source = new Subject<number>();
 			return { source, stream: source.pipe(shareReplay(size)) };
 		}
+
+		it.should(`stop before the cached error with ${api}(1) and take(1)`, a => {
+			const { source, stream } = create(1);
+			const failure = new Error('failure');
+			stream.subscribe({ error() {} });
+			source.next(1);
+			source.error(failure);
+
+			const once = stream.pipe(take(1));
+			for (let i = 0; i < 100; i++) {
+				let events = '';
+				const sub = once.subscribe({
+					next: value => (events += value),
+					error: () => (events += '#'),
+					complete: () => (events += '|'),
+				});
+				a.equal(events, '1|');
+				a.equal(Reflect.get(sub, 'closed'), true);
+			}
+
+			a.throws(() => stream.subscribe(), failure);
+			const events: unknown[] = [];
+			stream.subscribe({
+				next: value => events.push(value),
+				error: err => events.push(err),
+				complete: () => events.push('complete'),
+			});
+			a.equal(events.length, 2);
+			a.equal(events[0], 1);
+			a.equal(events[1], failure);
+		});
+
+		it.should(`deliver the error through take(1) on empty ${api}(1)`, a => {
+			const { source, stream } = create(1);
+			const failure = new Error('failure');
+			stream.subscribe({ error() {} });
+			source.error(failure);
+			const events: unknown[] = [];
+			stream.pipe(take(1)).subscribe({
+				next: value => events.push(value),
+				error: err => events.push(err),
+				complete: () => events.push('complete'),
+			});
+			a.equal(events.length, 1);
+			a.equal(events[0], failure);
+		});
 
 		it.should(`deliver only live values with ${api}(0)`, a => {
 			const { source, stream } = create(0);

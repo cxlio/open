@@ -137,17 +137,28 @@ function globToRegexString(
 	let i = 0;
 	let branchStart = 0;
 	type Boundary = 'root' | 'segment' | 'embedded';
-	const groupBoundaries: Boundary[] = [];
+	const groupBoundaries: { boundary: Boundary; pending: number }[] = [];
+	const pendingStars: { start: number; end: number; root: boolean }[] = [];
 	let modifierIndex = -2;
 
 	function currentBoundary(start = i): Boundary {
 		if (glob[start - 1] === '/') return 'segment';
-		return start === branchStart ? groupBoundaries.at(-1) ?? 'root' : 'embedded';
+		if (start !== branchStart) return 'embedded';
+		return groupBoundaries.at(-1)?.boundary ?? 'root';
 	}
 
 	function openGroup() {
-		groupBoundaries.push(currentBoundary(modifierIndex === i - 1 ? i - 1 : i));
+		groupBoundaries.push({
+			boundary: currentBoundary(modifierIndex === i - 1 ? i - 1 : i),
+			pending: pendingStars.length,
+		});
 		branchStart = i + 1;
+	}
+
+	function closeGroup(next: string | undefined) {
+		const group = groupBoundaries.pop();
+		if (group && next && !endsAlternative(next))
+			pendingStars.length = group.pending;
 	}
 
 	function parsePunctuation(c: string, la: string | undefined) {
@@ -257,7 +268,7 @@ function globToRegexString(
 				if (inParens) {
 					const mod = parensMod.pop() ?? '';
 					inParens--;
-					groupBoundaries.pop();
+					closeGroup(la);
 					if (typeof mod === 'number') {
 						const sep = isEndOfPath(i) ? '(?:/|$)' : '';
 						const wildcard = lastSeparator >= mod ? '.*' : '[^/]*';
@@ -298,7 +309,7 @@ function globToRegexString(
 			case '}':
 				if (inGroup) {
 					inGroup--;
-					groupBoundaries.pop();
+					closeGroup(la);
 					reStr += ')';
 					if (la === '+') {
 						reStr += '+';
@@ -313,6 +324,14 @@ function globToRegexString(
 	}
 
 	const terminalGlobstar = '(?:[^/.][^/]*/)*(?:[^/.][^/]*)?';
+
+	function endsAlternative(next: string | undefined) {
+		return (
+			next === '|' ||
+			(inGroup > 0 && (next === ',' || next === '}')) ||
+			(inParens > 0 && next === ')')
+		);
+	}
 
 	function parseSeparator(c: string, la: string | undefined) {
 		switch (c) {
@@ -334,12 +353,7 @@ function globToRegexString(
 				if (i > 0 && la === '*' && glob[i + 2] === '*') {
 					const next = glob[i + 3];
 					if (next === undefined) reStr += '(?:/|$)';
-					else if (
-						!inQuotes &&
-						(next === '|' ||
-							(inGroup && (next === ',' || next === '}')) ||
-							(inParens && next === ')'))
-					) {
+					else if (!inQuotes && endsAlternative(next)) {
 						reStr += `(?:/${terminalGlobstar})?`;
 						lastSeparator = i;
 						i += 2;
@@ -353,7 +367,14 @@ function globToRegexString(
 	}
 
 	function groupAlternatives() {
-		return hasTopLevelAlternation ? `(?:${reStr})` : reStr;
+		let result = '';
+		let offset = 0;
+		for (const { start, end, root } of pendingStars) {
+			result += reStr.slice(offset, start) + (root ? '/?' : '') + terminalGlobstar;
+			offset = end;
+		}
+		result += reStr.slice(offset);
+		return hasTopLevelAlternation ? `(?:${result})` : result;
 	}
 
 	function startsAlternative() {
@@ -368,19 +389,26 @@ function globToRegexString(
 	function parseDoubleStar(directStart: boolean) {
 		const next = glob[i + 2];
 		const boundary = currentBoundary();
-		if (!i || (next === '/' && boundary === 'root')) reStr += '/?';
+		const root = boundary === 'root';
+		const terminal = boundary !== 'embedded' && (!next || endsAlternative(next));
 		if (next === '/' && boundary !== 'embedded') {
+			if (root) reStr += '/?';
 			reStr += glob[i + 3] ? '(?:[^/.][^/]*(?:/|$))*' : '(?:[^/.][^/]*/)*';
 			i += 2;
-		} else if (!next && directStart) {
+			return;
+		}
+		if (terminal && !groupBoundaries.length) {
+			if (root) reStr += '/?';
 			reStr += terminalGlobstar;
-			i += 2;
 		} else {
+			if (!i) reStr += '/?';
+			const start = reStr.length;
 			reStr += directStart
 				? `(?:[^./][^/]*)${next ? '?(?:/$)?' : '/?'}`
 				: `[^/]*${next ? '(?:/$)?' : '/?'}`;
-			i++;
+			if (terminal) pendingStars.push({ start, end: reStr.length, root });
 		}
+		i++;
 	}
 
 	function parseStar(la: string | undefined) {

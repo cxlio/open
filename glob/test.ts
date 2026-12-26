@@ -131,6 +131,27 @@ export default spec('glob', s => {
 		}
 	});
 
+	s.test('standalone globstar alternatives match like arrays', a => {
+		for (const options of [undefined, { gitignore: true }]) {
+			for (const branches of [['README', '**'], ['**', 'README']]) {
+				const expected = globToRegex(branches, options);
+				const pipe = branches.join('|');
+				for (const pattern of [pipe, `{${branches.join(',')}}`, `(${pipe})`]) {
+					const actual = globToRegex(pattern, options);
+					for (const path of ['README', 'a/b', '/a/b/', '.env', 'a/.env', '.a/b'])
+						a.ok(actual.test(path) === expected.test(path), `${pattern}: ${path}`);
+				}
+			}
+			isMatch(a, '.env', '{.env,**}', options);
+			isMatch(a, 'src/a/b', 'src/(README|**)', options);
+			isNotMatch(a, 'src/.env', 'src/(README|**)', options);
+			isNotMatch(a, 'src/a/b', 'src{README,**}', options);
+			isNotMatch(a, 'a/b', 'README|"**"', options);
+		}
+		isNotMatch(a, 'a/b.ts', '{**,README}.ts');
+		isNotMatch(a, 'a/b.ts', '(README|**).ts');
+	});
+
 	s.test('terminal globstars in alternatives respect directory boundaries', a => {
 		for (const options of [undefined, { gitignore: true }]) {
 			for (const pattern of ['{dist/**,lib/**}', '@(dist/**|lib/**)']) {

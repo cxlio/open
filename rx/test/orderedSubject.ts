@@ -19,6 +19,60 @@ export default spec('OrderedSubject', s => {
 		a.equalValues(results, [1, 2, 3]);
 	});
 
+	s.test('OrderedSubject recovers after a listener throws', a => {
+		const subject = new OrderedSubject<number>();
+		const values: number[] = [];
+		const error = new Error('bad');
+		subject.subscribe(value => values.push(value));
+		let calls = 0;
+		subject.subscribe(() => {
+			calls++;
+			throw error;
+		});
+
+		let caught;
+		try {
+			subject.next(1);
+		} catch (e) {
+			caught = e;
+		}
+
+		a.equal(caught, error);
+		subject.next(2);
+		subject.next(3);
+		a.equal(calls, 1);
+		a.equalValues(values, [1, 2, 3]);
+	});
+
+	s.test('OrderedSubject drains queued values before rethrowing', a => {
+		const subject = new OrderedSubject<number>();
+		const values: number[] = [];
+		const error = new Error('queued');
+		subject.subscribe(value => {
+			values.push(value);
+			if (value === 1) {
+				subject.next(2);
+				subject.next(3);
+				subject.next(4);
+			}
+		});
+		subject.subscribe(value => {
+			if (value === 2) throw error;
+		});
+
+		let caught;
+		try {
+			subject.next(1);
+		} catch (e) {
+			caught = e;
+		}
+
+		a.equal(caught, error);
+		a.equalValues(values, [1, 2, 3, 4]);
+		subject.next(5);
+		a.equalValues(values, [1, 2, 3, 4, 5]);
+	});
+
 	s.test('OrderedSubject handles nested emissions', function (a) {
 		const orderedSubject = new OrderedSubject<number>();
 		const results: number[] = [];

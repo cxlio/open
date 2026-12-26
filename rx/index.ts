@@ -350,13 +350,30 @@ export class OrderedSubject<T> extends Subject<T> {
 
 	next(a: T) {
 		if (this.closed) return;
-		if (this.emitting) this.queue.push(a);
-		else {
-			this.emitting = true;
-			super.next(a);
+		if (this.emitting) {
+			this.queue.push(a);
+			return;
+		}
+
+		this.emitting = true;
+		try {
+			let failure = this.#emit(a);
 			while (this.queue.length)
-				for (const value of this.queue.splice(0)) super.next(value);
+				for (const value of this.queue.splice(0)) {
+					const result = this.#emit(value);
+					failure ??= result;
+				}
+			if (failure) throw failure.error;
+		} finally {
 			this.emitting = false;
+		}
+	}
+
+	#emit(value: T) {
+		try {
+			super.next(value);
+		} catch (error) {
+			return { error };
 		}
 	}
 }

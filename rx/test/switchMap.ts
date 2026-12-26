@@ -3,6 +3,39 @@ import { be, concat, defer, observable, of, subject, timer } from '../index.js';
 import { spec } from '@cxl/spec';
 
 export default spec('switchMap', it => {
+	for (const failing of ['outer', 'inner', 'both']) {
+		it.should(`release both subscriptions once when teardown fails: ${failing}`, a => {
+			const outerError = new Error('outer');
+			const innerError = new Error('inner');
+			const stops: string[] = [];
+			const source = observable<number>(subscriber => {
+				subscriber.signal.subscribe(() => {
+					stops.push('outer');
+					if (failing !== 'inner') throw outerError;
+				});
+				subscriber.next(1);
+			});
+			const inner = observable(subscriber => {
+				subscriber.signal.subscribe(() => {
+					stops.push('inner');
+					if (failing !== 'outer') throw innerError;
+				});
+			});
+
+			const sub = source.switchMap(() => inner).subscribe();
+			let thrown: unknown;
+			try {
+				sub.unsubscribe();
+			} catch (error) {
+				thrown = error;
+			}
+			a.equal(thrown, failing === 'inner' ? innerError : outerError);
+			a.equalValues(stops, ['outer', 'inner']);
+			sub.unsubscribe();
+			a.equalValues(stops, ['outer', 'inner']);
+		});
+	}
+
 	it.should('keep only the latest inner when the projection re-enters', a => {
 		const source = subject<number>();
 		const stale = subject<string>();

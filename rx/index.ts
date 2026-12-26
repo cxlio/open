@@ -850,10 +850,8 @@ export function switchMap<T>(project: (val: T) => ObservableInput<unknown>) {
 			let active: Signal | undefined;
 			const outerSignal = new Signal();
 
-			subscriber.signal.subscribe(() => {
-				outerSignal.next();
-				active?.next();
-			});
+			subscriber.signal.subscribe(() => outerSignal.next());
+			subscriber.signal.subscribe(() => active?.next());
 
 			source.subscribe({
 				next(val: T) {

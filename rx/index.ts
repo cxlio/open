@@ -1123,8 +1123,10 @@ export function publishLast<T>(): Operator<T, T> {
 		let lastValue: T;
 		let hasEmitted = false;
 		let ready = false;
+		let failure: { error: unknown } | undefined;
 
 		return observable<T>(subs => {
+			if (failure) return subs.error(failure.error);
 			if (ready) {
 				subs.next(lastValue);
 				subs.complete();
@@ -1135,7 +1137,10 @@ export function publishLast<T>(): Operator<T, T> {
 					hasEmitted = true;
 					lastValue = val;
 				},
-				error: subs.error,
+				error(error) {
+					failure = { error };
+					subject.error(error);
+				},
 				complete() {
 					ready = true;
 					if (hasEmitted) subject.next(lastValue);

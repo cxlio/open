@@ -1,5 +1,5 @@
 import { cold, expectLog } from './util.js';
-import { Observable, publishLast } from '../index.js';
+import { Observable, publishLast, subject, type Subscription } from '../index.js';
 import { spec } from '@cxl/spec';
 
 export default spec('publishLast', it => {
@@ -49,6 +49,44 @@ export default spec('publishLast', it => {
 
 		expectLog(a, published, expected);
 		a.equal(source.subscriptions, sourceSubs);
+	});
+
+	it.should('send the same failure to current and late subscribers', a => {
+		const input = subject<number>();
+		const failure = new Error('source failed');
+		let subscriptions = 0;
+		let teardowns = 0;
+		const published = new Observable<number>(subscriber => {
+			subscriptions++;
+			subscriber.signal.subscribe(() => teardowns++);
+			input.subscribe(subscriber);
+		}).publishLast();
+
+		function observe() {
+			const events: unknown[] = [];
+			const sub: Subscription & { closed?: boolean } = published.subscribe({
+				next: () => events.push('next'),
+				error: error => events.push(error),
+				complete: () => events.push('complete'),
+			});
+			return () => {
+				a.equal(events.length, 1);
+				a.equal(events[0], failure);
+				a.ok(sub.closed);
+			};
+		}
+
+		const checkFirst = observe();
+		const checkSecond = observe();
+		input.next(42);
+		input.error(failure);
+		const checkLate = observe();
+
+		checkFirst();
+		checkSecond();
+		checkLate();
+		a.equal(subscriptions, 1);
+		a.equal(teardowns, 1);
 	});
 
 	it.should('multicast one observable to multiple observers', a => {

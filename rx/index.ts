@@ -499,12 +499,15 @@ export function defer<T>(fn: () => Subscribable<T>) {
 
 export function fromPromise<T>(input: Promise<T>): Observable<T> {
 	return new Observable<T>(subs => {
-		input
-			.then(result => {
+		input.then(
+			result => {
 				if (!subs.closed) subs.next(result);
 				subs.complete();
-			})
-			.catch(err => subs.error(err));
+			},
+			err => {
+				if (!subs.closed) subs.error(err);
+			},
+		);
 	});
 }
 

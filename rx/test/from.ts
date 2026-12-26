@@ -1,5 +1,5 @@
 import { expectLog } from './util.js';
-import { first, from, fromAsync, fromIterable, of, take } from '../index.js';
+import { first, from, fromAsync, fromIterable, of, take, timer } from '../index.js';
 import { spec } from '@cxl/spec';
 
 export default spec('from', s => {
@@ -35,18 +35,35 @@ export default spec('from', s => {
 			},
 		});
 	});
-	s.test(
-		'should create an observable from promise and propagate errors',
-		a => {
-			const done = a.async();
-			from(new Promise((_, reject) => reject('Test error'))).subscribe({
-				error(err) {
-					a.equal(err, 'Test error');
-					done();
-				},
-			});
-		},
-	);
+	s.test('ignores a promise rejection after unsubscribe', async a => {
+		const pending = Promise.withResolvers<number>();
+		const events: unknown[] = [];
+		const subscription = from(pending.promise).subscribe({
+			next: value => events.push(value),
+			error: err => events.push(err),
+			complete: () => events.push('complete'),
+		});
+
+		subscription.unsubscribe();
+		pending.reject(new Error('cancelled'));
+		await timer(0);
+		a.equal(events.length, 0);
+	});
+
+	s.test('forwards an active promise rejection exactly once', async a => {
+		const reason = new Error('failure');
+		const errors: unknown[] = [];
+		from(Promise.reject(reason)).subscribe({
+			next: () => a.ok(false),
+			error: err => errors.push(err),
+			complete: () => a.ok(false),
+		});
+
+		await timer(0);
+		a.equal(errors.length, 1);
+		a.equal(errors[0], reason);
+	});
+
 	function* numbers() {
 		yield 1;
 		yield 2;

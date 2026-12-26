@@ -1,8 +1,29 @@
 import { cold, expectLog, logEvents, replaceValues } from './util.js';
-import { be, concat, defer, observable, of } from '../index.js';
+import { be, concat, defer, observable, of, subject, timer } from '../index.js';
 import { spec } from '@cxl/spec';
 
 export default spec('switchMap', it => {
+	it.should('ignore a superseded promise rejection', async a => {
+		const source = subject<Promise<string>>();
+		const pending = Promise.withResolvers<string>();
+		const events: unknown[] = [];
+		source.switchMap(value => value).subscribe({
+			next: value => events.push(value),
+			error: err => events.push(err),
+			complete: () => events.push('complete'),
+		});
+
+		source.next(pending.promise);
+		source.next(Promise.resolve('latest'));
+		source.complete();
+		pending.reject(new Error('stale'));
+
+		await timer(0);
+		a.equal(events.length, 2);
+		a.equal(events[0], 'latest');
+		a.equal(events[1], 'complete');
+	});
+
 	it.should('map-and-flatten each item to an Observable', a => {
 		const e1 = cold('--1-----3--5-------|');
 		const e1subs = '^                  !';

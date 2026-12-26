@@ -1147,12 +1147,22 @@ export function shareReplay<T>(bufferSize?: number): Operator<T, T> {
 					subject.signal.next();
 				}
 			});
-			subject.subscribe(subs);
+			let replayFailure: { error: unknown } | undefined;
+			try {
+				subject.subscribe(subs);
+			} catch (error) {
+				replayFailure = { error };
+			}
 			if (first && refCount && !connected && !subject.closed) {
 				connected = true;
 				if (subject.signal.closed) subject.signal = new Signal();
-				source.subscribe(subject);
+				try {
+					source.subscribe(subject);
+				} catch (error) {
+					if (!replayFailure) throw error;
+				}
 			}
+			if (replayFailure) throw replayFailure.error;
 		});
 	};
 }

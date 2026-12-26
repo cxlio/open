@@ -64,6 +64,89 @@ export default spec('shareReplay', it => {
 		a.equal(stops, 2);
 	});
 
+	it.should('connect surviving listeners when replay throws', a => {
+		let starts = 0;
+		let stops = 0;
+		let emit!: (value: number) => void;
+		const shared = observable<number>(subscriber => {
+			subscriber.signal.subscribe(() => stops++);
+			emit = value => subscriber.next(value);
+			emit(++starts);
+		}).pipe(shareReplay(1));
+
+		shared.subscribe().unsubscribe();
+		const failure = 'replay failed';
+		const nested: number[] = [];
+		let live!: Subscription;
+		a.throws(() => {
+			shared.subscribe(() => {
+				live = shared.subscribe(value => nested.push(value));
+				throw failure;
+			});
+		}, failure);
+		a.equal(starts, 2);
+		a.equal(nested.join(), '1,2');
+
+		const later: number[] = [];
+		const next = shared.subscribe(value => later.push(value));
+		a.equal(later.join(), '2');
+		a.equal(starts, 2);
+		emit(3);
+		a.equal(nested.join(), '1,2,3');
+		a.equal(later.join(), '2,3');
+		live.unsubscribe();
+		a.equal(stops, 1);
+		next.unsubscribe();
+		a.equal(stops, 2);
+	});
+
+	it.should('wait for new demand when the only listener throws during replay', a => {
+		let starts = 0;
+		const shared = observable<number>(subscriber => {
+			subscriber.next(++starts);
+		}).pipe(shareReplay(1));
+
+		shared.subscribe().unsubscribe();
+		const failure = 'replay failed';
+		a.throws(() => {
+			shared.subscribe(() => {
+				throw failure;
+			});
+		}, failure);
+		a.equal(starts, 1);
+		const values: number[] = [];
+		const live = shared.subscribe(value => values.push(value));
+		a.equal(values.join(), '1,2');
+		a.equal(starts, 2);
+		live.unsubscribe();
+	});
+
+	for (const failReplay of [true, false]) {
+		const origin = failReplay ? 'replay' : 'source';
+		it.should('preserve the ' + origin + ' error on failed reconnect', a => {
+			let starts = 0;
+			const sourceError = 'source failed';
+			const replayError = 'replay failed';
+			const shared = observable<number>(subscriber => {
+				if (++starts === 1) subscriber.next(1);
+				else subscriber.error(sourceError);
+			}).pipe(shareReplay(1));
+
+			shared.subscribe().unsubscribe();
+			a.throws(() => {
+				shared.subscribe(() => {
+					if (failReplay) {
+						shared.subscribe();
+						throw replayError;
+					}
+				});
+			}, failReplay ? replayError : sourceError);
+			a.equal(starts, 2);
+			a.throws(() => shared.subscribe(), sourceError);
+			a.equal(starts, 2);
+		});
+	}
+
 	it.should('reconnect after the last listener leaves', a => {
 		let starts = 0;
 		let stops = 0;

@@ -2,6 +2,7 @@ import { spec } from '@cxl/spec';
 import type { BenchmarkData, JsonResult, TestApi } from '@cxl/spec';
 import browserRunner, {
 	collectCoverage,
+	processFigure,
 	ProxyManager,
 	startCoverage,
 } from './runner-puppeteer.js';
@@ -27,6 +28,7 @@ import { setImmediate as nextTurn, setTimeout as delay } from 'node:timers/promi
 import { createServer } from 'http';
 import { tmpdir } from 'os';
 import { basename, join, resolve } from 'path';
+import { rejects } from 'node:assert/strict';
 import { promisify } from 'node:util';
 
 function registerCrashingService(manager: ProxyManager, args: string[]) {
@@ -73,15 +75,23 @@ registerImportMap(
 	${JSON.stringify(import.meta.dirname)},
 );`)}`;
 
+function stopOnAbort(child: ChildProcess, signal: AbortSignal) {
+	const stop = () => child.kill('SIGKILL');
+	signal.addEventListener('abort', stop, { once: true });
+	child.once('close', () => signal.removeEventListener('abort', stop));
+}
+
 function runFailingCli(
 	args: string[],
 	nodeFlags: string[] = [],
 	env: NodeJS.ProcessEnv = process.env,
 	timeout?: number,
 	cwd = import.meta.dirname,
+	signal?: AbortSignal,
 ) {
+	signal?.throwIfAborted();
 	return new Promise<{ stdout: string; stderr: string; code?: string | number }>(resolve => {
-		execFile(
+		const child = execFile(
 			process.execPath,
 			[
 				...nodeFlags,
@@ -91,8 +101,9 @@ function runFailingCli(
 				...args,
 			],
 			{ cwd, env, timeout, killSignal: 'SIGKILL' },
-			(error, stdout, stderr) => resolve({ stdout, stderr, code: error?.code ?? undefined }),
+			(error, stdout, stderr) => resolve({ stdout, stderr, code: error?.code ?? error?.signal ?? undefined }),
 		);
+		if (signal) stopOnAbort(child, signal);
 	});
 }
 
@@ -205,7 +216,7 @@ function expectedCoverage(files: string[]) {
 	);
 }
 
-async function runBrowserFixture(dir: string, hardTimeout = 4000): Promise<Report> {
+async function runBrowserFixture(dir: string, signal: AbortSignal, hardTimeout = 4000): Promise<Report> {
 	await writeFile(
 		join(dir, 'driver.mjs'),
 		`import { writeFile } from 'node:fs/promises';
@@ -224,10 +235,14 @@ const report = await run({
 });
 process.stdout.write(JSON.stringify(report), () => process.exit(0));`,
 	);
-	const { stdout } = await promisify(execFile)(process.execPath, ['driver.mjs'], {
+	signal.throwIfAborted();
+	const driver = promisify(execFile)(process.execPath, ['driver.mjs'], {
 		cwd: dir,
 		timeout: hardTimeout + 250,
+		killSignal: 'SIGKILL',
 	});
+	stopOnAbort(driver.child, signal);
+	const { stdout } = await driver;
 	const report: Report = JSON.parse(stdout);
 	return report;
 }
@@ -255,7 +270,15 @@ export default spec('nested', s => s.test('value', t => t.equal(value, 42)));`);
 		}
 	});
 
-	async function figureCli(a: TestApi, root: string) {
+	function fixtureTest(name: string, runFixture: (a: TestApi, signal: AbortSignal) => Promise<void>) {
+		s.test(name, async a => {
+			const work = runFixture(a, AbortSignal.timeout(4750));
+			a.afterAll(() => work.catch(() => undefined));
+			await work;
+		});
+	}
+
+	async function figureFixture(a: TestApi, root: string, signal: AbortSignal) {
 		const dir = await mkdtemp(join(import.meta.dirname, 'baseline-'));
 		const path = (...parts: string[]) => join(dir, ...parts);
 		await mkdir(path('reports'));
@@ -273,6 +296,44 @@ export default spec('suite', s => {
 				return [file, f.isFile() ? createHash('sha256').update(await readFile(file)).digest('hex') : 'link or directory'];
 			}));
 		}
+		async function verifyFiles(actualPath: string, baselinePath: string) {
+			const actual = await stat(resolve(dir, actualPath));
+			a.equal(actual.nlink, 1);
+			if (existsSync(resolve(dir, baselinePath))) {
+				const baseline = await stat(resolve(dir, baselinePath));
+				a.ok(actual.ino !== baseline.ino || actual.dev !== baseline.dev);
+			}
+		}
+
+		async function capture(name: string, color: 'red' | 'blue', updateBaselines = false) {
+			const before = await snapshot();
+			const cwd = process.cwd();
+			process.chdir(dir);
+			try {
+				const result = await processFigure(
+					{ type: 'figure', name, domId: 'sample', html: '' },
+					{
+						entryFile: 'a.js', reportPath: 'test-report.json',
+						baselinePath: root, updateBaselines, sources: new Map(), log: () => {},
+					},
+					signal,
+					async () => {
+						a.equal(name, 'sample', 'Only safe paths should reach capture');
+						const image = new PNG({ width: 1, height: 1 });
+						image.data.writeUInt32BE(color === 'red' ? 0xff0000ff : 0x0000ffff);
+						return PNG.sync.write(image);
+					},
+				);
+				const data = result.data;
+				a.assert(data?.type === 'figure' && data.actual && data.baseline, 'Expected figure evidence');
+				await verifyFiles(data.actual, data.baseline);
+				return result;
+			} finally {
+				process.chdir(cwd);
+				if (!updateBaselines) a.equalValues(await snapshot(), before);
+			}
+		}
+
 		async function check(success: boolean, update = false, parallel = false) {
 			const before = await snapshot();
 			const { code, stdout, stderr } = await runFailingCli([
@@ -280,77 +341,94 @@ export default spec('suite', s => {
 				'--ignoreCoverage', '--documentPath', 'reports/result.html',
 				...(root ? ['--baselinePath', root] : []),
 				...(update ? ['--updateBaselines'] : []),
-			], [], process.env, 10000, dir);
+			], [], process.env, 10000, dir, signal);
+			signal.throwIfAborted();
 			a.equal(code, success ? undefined : 1, stdout + stderr);
 			if (root && !update) {
 				a.equalValues(await snapshot(), before);
 				const report: Report = JSON.parse(await readFile(path('test-report.json'), 'utf8'));
+				a.equal(report.success, success);
 				const suites = parallel ? report.testReport.tests : [report.testReport];
 				for (const suite of suites) {
 					const data = suite.tests[0]?.results[0]?.data;
 					if (data?.type !== 'figure' || !data.actual || !data.baseline) continue;
-					const actual = await stat(resolve(dir, data.actual));
-					a.equal(actual.nlink, 1);
-					if (existsSync(resolve(dir, data.baseline))) {
-						const baseline = await stat(resolve(dir, data.baseline));
-						a.ok(actual.ino !== baseline.ino || actual.dev !== baseline.dev);
-					}
+					await verifyFiles(data.actual, data.baseline);
 				}
 			}
 			return stdout + stderr;
 		}
-		return { path, entry, check, clean: () => rm(dir, { recursive: true, force: true }) };
+		return { path, entry, check, capture, clean: () => rm(dir, { recursive: true, force: true }) };
 	}
 
 	for (const root of ['refs', './spec', 'alias'])
-		s.test('figure baseline approval ' + root, async a => {
-			const { path, entry, check, clean } = await figureCli(a, root);
+		fixtureTest('figure baseline approval ' + root, async (a, signal) => {
+			const { path, capture, clean } = await figureFixture(a, root, signal);
 			try {
 				if (root === 'alias') {
 					await mkdir(path('spec'));
 					await symlink('spec', path(root));
 				}
-				await entry('a.js', 'sample', 'red');
-				const missing = await check(false);
+				const missing = await capture('sample', 'red');
+				a.equal(missing.success, false);
+				const message = missing.failureMessage;
+				a.ok(message.includes('sample.png') && message.includes('ENOENT') && message.includes('--updateBaselines'));
 				if (root === 'refs') a.equal(await pixel(path('spec/sample.png')), 'ff0000');
-				a.ok(missing.includes('sample.png') && missing.includes('ENOENT') && missing.includes('--updateBaselines'));
-				await check(true, true);
-				await check(true);
-				await entry('a.js', 'sample', 'blue');
-				await check(false);
-				await check(false);
-				await check(true, true);
-				await check(true);
+				a.ok((await capture('sample', 'red', true)).success);
+				a.ok((await capture('sample', 'red')).success);
+				for (let i = 0; i < 2; i++) {
+					const mismatch = await capture('sample', 'blue');
+					a.equal(mismatch.success, false);
+					a.equal(mismatch.failureMessage, 'Screenshot should match baseline');
+				}
+				a.ok((await capture('sample', 'blue', true)).success);
+				a.ok((await capture('sample', 'blue')).success);
 			} finally {
 				await clean();
 			}
 		});
 
-	s.test('figure baseline read errors', async a => {
-		const { path, entry, check, clean } = await figureCli(a, 'refs');
+	fixtureTest('figure baseline read errors', async (a, signal) => {
+		const { path, capture, clean } = await figureFixture(a, 'refs', signal);
 		try {
-			await entry('a.js', 'sample', 'red');
-			await check(true, true);
+			a.ok((await capture('sample', 'red', true)).success);
 			const file = path('refs/sample.png');
 			await rename(file, path('saved'));
 			await mkdir(file);
-			const error = await check(false);
-			a.ok(error.includes('refs/sample.png') && error.includes('EISDIR'));
+			const error = await capture('sample', 'red');
+			a.equal(error.success, false);
+			a.ok(error.failureMessage.includes('refs/sample.png') && error.failureMessage.includes('EISDIR'));
 			await rm(file, { recursive: true });
 			await rename(path('saved'), file);
-			await check(true);
+			a.ok((await capture('sample', 'red')).success);
 		} finally {
 			await clean();
 		}
 	});
+
+	for (const scenario of ['missing', 'match', 'change', 'unsafe'])
+		fixtureTest('figure baseline CLI ' + scenario, async (a, signal) => {
+			const { entry, check, clean } = await figureFixture(a, 'refs', signal);
+			try {
+				await entry('a.js', scenario === 'unsafe' ? '../external' : 'sample', 'red');
+				if (scenario === 'match' || scenario === 'change') await check(true, true);
+				if (scenario === 'change') await entry('a.js', 'sample', 'blue');
+				const output = await check(scenario === 'match');
+				if (scenario === 'missing')
+					a.ok(output.includes('sample.png') && output.includes('ENOENT') && output.includes('--updateBaselines'));
+				if (scenario === 'unsafe') a.ok(output.includes('Unsafe figure path'));
+				if (scenario === 'change') a.ok(output.includes('Screenshot should match baseline'));
+			} finally {
+				await clean();
+			}
+		});
 
 	async function pixel(file: string) {
 		const png = PNG.sync.read(await readFile(file));
 		return png.data.subarray(0, 3).toString('hex');
 	}
 
-	s.test('figure baseline capture only', async a => {
-		const { path, entry, check, clean } = await figureCli(a, '');
+	fixtureTest('figure baseline capture only', async (a, signal) => {
+		const { path, entry, check, clean } = await figureFixture(a, '', signal);
 		try {
 			await entry('a.js', 'sample', 'red');
 			await check(true);
@@ -360,8 +438,8 @@ export default spec('suite', s => {
 		}
 	});
 
-	s.test('figure baseline parallel evidence', async a => {
-		const { path, entry, check, clean } = await figureCli(a, 'refs');
+	fixtureTest('figure baseline parallel evidence', async (a, signal) => {
+		const { path, entry, check, clean } = await figureFixture(a, 'refs', signal);
 		try {
 			await entry('a.js', 'first', 'red');
 			await entry('b.js', 'second', 'blue');
@@ -391,8 +469,8 @@ export default spec('suite', s => {
 		}
 	});
 
-	s.test('figure baseline case variants follow filesystem identity', async a => {
-		const { path, entry, check, clean } = await figureCli(a, 'refs');
+	fixtureTest('figure baseline case variants follow filesystem identity', async (a, signal) => {
+		const { path, entry, check, clean } = await figureFixture(a, 'refs', signal);
 		try {
 			await entry('a.js', 'Save', 'red');
 			await entry('b.js', 'save', 'blue');
@@ -409,8 +487,8 @@ export default spec('suite', s => {
 		}
 	});
 
-	s.test('figure baseline rejects ambiguous case in an empty destination', async a => {
-		const { path, entry, check, clean } = await figureCli(a, 'refs');
+	fixtureTest('figure baseline rejects ambiguous case in an empty destination', async (a, signal) => {
+		const { path, entry, check, clean } = await figureFixture(a, 'refs', signal);
 		try {
 			await mkdir(path('refs'));
 			await entry('a.js', 'Save', 'red');
@@ -421,17 +499,16 @@ export default spec('suite', s => {
 		}
 	});
 
-	s.test('figure baseline rejects escapes', async a => {
-		const { path, entry, check, clean } = await figureCli(a, 'refs');
+	fixtureTest('figure baseline rejects escapes', async (a, signal) => {
+		const { path, capture, clean } = await figureFixture(a, 'refs', signal);
 		try {
 			await mkdir(path('refs'));
 			await symlink('..', path('refs/out'));
 			await writeFile(path('existing.png'), 'protected');
 			await symlink('../existing.png', path('refs/link.png'));
 			for (const name of ['../external', 'out/external', 'link']) {
-				await entry('a.js', name, 'red');
-				await check(false);
-				await check(false, true);
+				for (const update of [false, true])
+					await rejects(capture(name, 'red', update), /Unsafe figure (path|symlink)/);
 				a.ok(!existsSync(path('external.png')));
 				a.equal(await readFile(path('existing.png'), 'utf8'), 'protected');
 			}
@@ -765,7 +842,7 @@ export default spec('${name} browser', async s => {
 		}
 	});
 
-	s.test('stalled figure requests return a timeout report', async (a: TestApi) => {
+	async function stall(a: TestApi, signal: AbortSignal) {
 		const dir = await mkdtemp(join(import.meta.dirname, 'figure-stall-'));
 		const figures = Array.from({ length: 20 }, (_, i) => `figure-${i}`);
 		let requested = false;
@@ -793,7 +870,7 @@ export default spec('figure stall', async s => {
 	});
 });`,
 			);
-			const report = await runBrowserFixture(dir);
+			const report = await runBrowserFixture(dir, signal);
 			a.ok(requested, 'The HTTP request reached the server');
 			a.ok(report.summary.coverage, 'Browser coverage report is present');
 			a.equal(report.success, false);
@@ -815,9 +892,9 @@ export default spec('figure stall', async s => {
 			server.closeAllConnections();
 			await Promise.all([closed, rm(dir, { recursive: true, force: true })]);
 		}
-	});
+	}
 
-	s.test('the first stalled capture near the runner deadline is reported', async (a: TestApi) => {
+	async function late(a: TestApi, signal: AbortSignal) {
 		const dir = await mkdtemp(join(import.meta.dirname, 'figure-late-stall-'));
 		let requested = false;
 		const server = createServer(() => {
@@ -839,7 +916,7 @@ export default spec('late figure stall', async s => {
 	s.figure('stalled', '<img alt="" src="/stall">');
 });`,
 			);
-			const report = await runBrowserFixture(dir, 4500);
+			const report = await runBrowserFixture(dir, signal, 4500);
 			const [healthy, stalled] = report.testReport.tests;
 			a.ok(healthy?.results.some(result => result.success && result.data?.type === 'figure'));
 			a.ok(requested, 'The stalled figure started its request');
@@ -852,9 +929,9 @@ export default spec('late figure stall', async s => {
 			server.closeAllConnections();
 			await Promise.all([closed, rm(dir, { recursive: true, force: true })]);
 		}
-	});
+	}
 
-	s.test('figures recover after a transient network stall', async (a: TestApi) => {
+	async function recovery(a: TestApi, signal: AbortSignal) {
 		const dir = await mkdtemp(join(import.meta.dirname, 'figure-recovery-'));
 		let recovered = false;
 		let releaseStall: (() => void) | undefined;
@@ -894,7 +971,7 @@ export default spec('figure recovery', async s => {
 	});
 });`,
 			);
-			const report = await runBrowserFixture(dir);
+			const report = await runBrowserFixture(dir, signal);
 			const [stalled, later] = report.testReport.tests;
 			a.ok(requested, 'The stalled figure started its request');
 			a.equal(
@@ -908,9 +985,9 @@ export default spec('figure recovery', async s => {
 			server.closeAllConnections();
 			await Promise.all([closed, rm(dir, { recursive: true, force: true })]);
 		}
-	});
+	}
 
-	s.test('a stalled font body does not prevent the figure report', async a => {
+	async function font(a: TestApi, signal: AbortSignal) {
 		const dir = await mkdtemp(join(import.meta.dirname, 'figure-font-stall-'));
 		const worker = `${basename(dir)}.js`;
 		const queuedNames = Array.from({ length: 15 }, (_, index) => `queued font ${index}`);
@@ -946,7 +1023,7 @@ export default spec('font stall', async s => {
 	s.afterAll(() => capture);
 });`,
 			);
-			const report = await runBrowserFixture(dir, 4500);
+			const report = await runBrowserFixture(dir, signal, 4500);
 			const [stalled, ...queued] = report.testReport.tests;
 			a.equal(
 				stalled?.results.find(result => !result.success)?.failureMessage,
@@ -964,7 +1041,18 @@ export default spec('font stall', async s => {
 				rm(workerFile, { force: true }),
 			]);
 		}
-	});
+	}
+
+	async function pair(first: Promise<void>, second: Promise<void>) {
+		const results = await Promise.allSettled([first, second]);
+		const errors = results.filter(result => result.status === 'rejected').map(result => result.reason as unknown);
+		if (errors.length) throw new AggregateError(errors, errors.join('\n'));
+	}
+
+	fixtureTest('stalled figure requests return a timeout report and figures recover after a transient network stall',
+		(a, signal) => pair(stall(a, signal), recovery(a, signal)));
+	fixtureTest('the first stalled capture near the runner deadline is reported and a stalled font body does not prevent the figure report',
+		(a, signal) => pair(late(a, signal), font(a, signal)));
 
 	s.test('service worker module import and replacement', async a => {
 		const files = ['service-worker.js', 'service-worker-dependency.js'];

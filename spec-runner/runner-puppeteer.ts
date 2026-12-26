@@ -492,7 +492,11 @@ async function runPage(
 		if (figureCaptures.size)
 			return { success: false, failureMessage: 'Another figure capture is still in progress' };
 		const controller = new AbortController();
-		const done = handleFigureRequest(page, cmd, app, controller.signal, waitForFigureReady, outputs);
+		const done = processFigure(
+			cmd, app, controller.signal,
+			() => screenshot(page, cmd.domId, cmd.html, controller.signal, waitForFigureReady),
+			outputs,
+		);
 		figureCaptures.set(cmd.domId, { controller, done });
 		try {
 			return await done;
@@ -1218,15 +1222,14 @@ async function approveFigure(path: string, buffer: Uint8Array) {
 	}
 }
 
-async function handleFigureRequest(
-	page: Page,
+export async function processFigure(
 	data: FigureData,
 	app: SpecRunner,
 	signal: AbortSignal,
-	waitForReady: (signal: AbortSignal) => Promise<void>,
+	capture: () => Promise<Uint8Array>,
 	outputs?: Map<string, Set<string>>,
 ): Promise<Result> {
-	const { name, domId, html } = data;
+	const { name } = data;
 	const root = app.baselinePath === undefined ? undefined : canonicalRoot(resolve(app.baselinePath));
 	const baseline = root ? referencePath(root, name) : join('spec', name + '.png');
 	data.baseline = baseline;
@@ -1239,7 +1242,7 @@ async function handleFigureRequest(
 			return { success: false, failureMessage: 'Duplicate figure output: ' + path };
 		else targets.add(path);
 	}
-	const buffer = await screenshot(page, domId, html, signal, waitForReady);
+	const buffer = await capture();
 	signal.throwIfAborted();
 	if (root) data.actual = await saveActual(root, name, buffer);
 	else {

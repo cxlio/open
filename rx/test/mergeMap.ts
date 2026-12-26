@@ -1,5 +1,5 @@
 import { cold, expectLog } from './util.js';
-import { defer, mergeMap, of, from } from '../index.js';
+import { defer, mergeMap, of, from, subject, finalize, type Subscription, type Signal } from '../index.js';
 import { spec } from '@cxl/spec';
 
 function arrayRepeat<T>(value: T, times: number) {
@@ -11,6 +11,97 @@ function arrayRepeat<T>(value: T, times: number) {
 }
 
 export default spec('mergeMap', it => {
+	it.should('keep downstream cancellation registrations bounded while open', a => {
+		const outer = subject<number>();
+		let count = 0;
+		let ordered = true;
+		const sub: Subscription & { signal?: Signal } = outer.pipe(mergeMap(x => of(x))).subscribe(x => {
+			if (x !== count++) ordered = false;
+		});
+		a.ok(sub.signal);
+		let registrations = 0;
+		if (sub.signal) {
+			const listen = sub.signal.subscribe.bind(sub.signal);
+			sub.signal.subscribe = listener => {
+				registrations++;
+				return listen(listener);
+			};
+		}
+		for (let i = 0; i < 10000; i++) outer.next(i);
+		a.ok(ordered);
+		a.equal(count, 10000);
+		a.equal(registrations, 0);
+		sub.unsubscribe();
+	});
+
+	it.should('cancel only unfinished work on unsubscribe', a => {
+		const outer = subject<number>();
+		const first = subject<number>();
+		const second = subject<number>();
+		const stopped: string[] = [];
+		const values: number[] = [];
+		const sub = outer.pipe(
+			finalize(() => stopped.push('outer')),
+			mergeMap(i => (i ? second : first).pipe(
+				finalize(() => stopped.push(i ? 'second' : 'first')),
+			)),
+		).subscribe(x => values.push(x));
+
+		outer.next(0);
+		outer.next(1);
+		first.complete();
+		a.equalValues(stopped, ['first']);
+		second.next(2);
+		sub.unsubscribe();
+		sub.unsubscribe();
+		second.next(3);
+		a.equalValues(values, [2]);
+		a.equalValues(stopped.sort(), ['first', 'outer', 'second']);
+	});
+
+	it.should('finish cancellation when an inner teardown throws', a => {
+		const outer = subject<number>();
+		const stopped: number[] = [];
+		const sub = outer.pipe(
+			finalize(() => stopped.push(0)),
+			mergeMap(i => subject<number>().pipe(finalize(() => {
+				stopped.push(i);
+				if (i === 1) throw 'teardown';
+			}))),
+		).subscribe();
+		outer.next(1);
+		outer.next(2);
+		a.throws(() => sub.unsubscribe(), 'teardown');
+		sub.unsubscribe();
+		a.equalValues(stopped, [0, 1, 2]);
+	});
+
+	it.should('cancel a sibling when an inner fails', a => {
+		const first = subject<number>();
+		const second = subject<number>();
+		let stops = 0;
+		const errors: unknown[] = [];
+		of(first, second.pipe(finalize(() => stops++)))
+			.pipe(mergeMap(inner => inner))
+			.subscribe({ error: e => errors.push(e) });
+		first.error('failed');
+		a.equalValues(errors, ['failed']);
+		a.equal(stops, 1);
+	});
+
+	it.should('complete once after the last active inner finishes', a => {
+		const first = subject<number>();
+		const second = subject<number>();
+		let completions = 0;
+		of(first, second).pipe(mergeMap(inner => inner)).subscribe({
+			complete: () => completions++,
+		});
+		second.complete();
+		a.equal(completions, 0);
+		first.complete();
+		a.equal(completions, 1);
+	});
+
 	it.should('map-and-flatten each item to an Observable', a => {
 		const values = { x: '10', y: '30', z: '50' };
 		const e1 = cold('--1-----3--5-------|', values);

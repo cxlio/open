@@ -795,31 +795,42 @@ export function switchMap<T>(project: (val: T) => ObservableInput<unknown>) {
 export function mergeMap<T, T2>(project: (val: T) => ObservableInput<T2>) {
 	return (source: Observable<T>) =>
 		observable<T2>(subscriber => {
-			const signal = subscriber.signal;
-			let count = 0;
-			let completed = 0;
-			let sourceCompleted = false;
+			const signal = new Signal();
+			const active = new Set([signal]);
 
-			function innerComplete() {
-				completed++;
-				if (sourceCompleted && completed === count)
-					subscriber.complete();
-			}
+			subscriber.signal.subscribe(() => {
+				const errors: unknown[] = [];
+				for (const current of active) {
+					try {
+						current.next();
+					} catch (error) {
+						errors.push(error);
+					}
+				}
+				active.clear();
+				if (errors.length === 1) throw errors[0];
+				if (errors.length) throw new AggregateError(errors);
+			});
 
 			source.subscribe({
 				next: (val: T) => {
-					count++;
+					if (subscriber.closed) return;
+					const inner = new Signal();
+					active.add(inner);
 					from(project(val)).subscribe({
 						next: subscriber.next,
 						error: subscriber.error,
-						complete: innerComplete,
-						signal,
+						complete() {
+							active.delete(inner);
+							if (!active.size) subscriber.complete();
+						},
+						signal: inner,
 					});
 				},
 				error: subscriber.error,
 				complete() {
-					sourceCompleted = true;
-					if (completed === count) subscriber.complete();
+					active.delete(signal);
+					if (!active.size) subscriber.complete();
 				},
 				signal,
 			});

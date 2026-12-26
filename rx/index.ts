@@ -686,8 +686,8 @@ export function throttleTime<T>(time: number) {
 			next(val: T) {
 				if (!ready) return;
 				ready = false;
-				subscriber.next(val);
 				to = setTimeout(() => (ready = true), time);
+				subscriber.next(val);
 			},
 			unsubscribe: () => clearTimeout(to),
 		};

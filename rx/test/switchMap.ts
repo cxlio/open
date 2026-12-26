@@ -3,6 +3,95 @@ import { be, concat, defer, observable, of, subject, timer } from '../index.js';
 import { spec } from '@cxl/spec';
 
 export default spec('switchMap', it => {
+	for (const order of ['outer first', 'inner first', 'reentrant switch']) {
+		it.should(`complete once despite failed inner cleanup: ${order}`, a => {
+			const source = subject<number>();
+			const latest = subject<number>();
+			const failure = new Error('cleanup');
+			const events: (number | string)[] = [];
+			let finish!: () => void;
+			let cleanups = 0;
+			const first = observable<number>(subscriber => {
+				finish = subscriber.complete;
+				subscriber.signal.subscribe(() => {
+					cleanups++;
+					if (order === 'reentrant switch') source.next(2);
+					throw failure;
+				});
+			});
+			const result = source
+				.switchMap(value => (value === 1 ? first : latest))
+				.subscribe({
+					next: value => events.push(value),
+					complete: () => events.push('complete'),
+				});
+
+			source.next(1);
+			if (order === 'outer first') source.complete();
+			a.equal(events.length, 0);
+			let thrown: unknown;
+			try {
+				finish();
+			} catch (error) {
+				thrown = error;
+			}
+			a.equal(thrown, failure);
+			if (order !== 'outer first') {
+				a.equal(events.length, 0);
+				source.complete();
+			}
+			if (order === 'reentrant switch') {
+				a.equal(events.length, 0);
+				latest.next(2);
+				latest.complete();
+			}
+			a.equal(events.at(-1), 'complete');
+			finish();
+			result.unsubscribe();
+			a.equal(cleanups, 1);
+			a.equalValues(
+				events,
+				order === 'reentrant switch' ? [2, 'complete'] : ['complete'],
+			);
+		});
+	}
+
+	for (const failing of ['downstream', 'both']) {
+		it.should(`preserve the first failure on completion: ${failing}`, a => {
+			const source = subject<number>();
+			const innerError = new Error('inner');
+			const downstreamError = new Error('downstream');
+			const events: string[] = [];
+			let finish!: () => void;
+			const inner = observable(subscriber => {
+				finish = subscriber.complete;
+				subscriber.signal.subscribe(() => {
+					events.push('inner');
+					if (failing === 'both') throw innerError;
+				});
+			});
+			source
+				.switchMap(() => inner)
+				.finalize(() => {
+					events.push('finalize');
+					throw downstreamError;
+				})
+				.subscribe({ complete: () => events.push('complete') });
+
+			source.next(1);
+			source.complete();
+			let thrown: unknown;
+			try {
+				finish();
+			} catch (error) {
+				thrown = error;
+			}
+			a.equal(thrown, failing === 'both' ? innerError : downstreamError);
+			finish();
+			a.equalValues(events, ['inner', 'complete', 'finalize']);
+		});
+	}
+
 	for (const failing of ['outer', 'inner', 'both']) {
 		it.should(`release both subscriptions once when teardown fails: ${failing}`, a => {
 			const outerError = new Error('outer');

@@ -874,10 +874,23 @@ export function switchMap<T>(project: (val: T) => ObservableInput<unknown>) {
 						next: subscriber.next,
 						error: subscriber.error,
 						complete() {
-							signal.next();
-							if (active !== signal) return;
-							active = undefined;
-							if (completed) subscriber.complete();
+							let failure: { error: unknown } | undefined;
+							try {
+								signal.next();
+							} catch (error) {
+								failure = { error };
+							}
+							if (active === signal) {
+								active = undefined;
+								if (completed) {
+									try {
+										subscriber.complete();
+									} catch (error) {
+										failure ??= { error };
+									}
+								}
+							}
+							if (failure) throw failure.error;
 						},
 						signal,
 					});

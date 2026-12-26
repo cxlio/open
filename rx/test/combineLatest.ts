@@ -1,8 +1,23 @@
-import { cold, expectLog } from './util.js';
-import { combineLatest } from '../index.js';
+import { cold, expectLog, expectSetupTermination } from './util.js';
+import { combineLatest, EMPTY, of, throwError } from '../index.js';
 import { spec } from '@cxl/spec';
 
 export default spec('combineLatest', it => {
+	it.should('skip later inputs after a synchronous error', a => {
+		const error = new Error('failed');
+		expectSetupTermination(a, combineLatest, throwError(error), error);
+	});
+
+	it.should('combine synchronous values and complete once', a => {
+		expectLog(a, combineLatest(of(1), of(2)), '(1,2|)');
+	});
+
+	it.should('wait for later inputs after EMPTY', a => {
+		const later = cold('--|');
+		expectLog(a, combineLatest(EMPTY, later), '--|');
+		a.equal(later.subscriptions, '^ !');
+	});
+
 	it.should('combineLatest the provided observables', a => {
 		const firstSource = cold('----a----b----c----|');
 		const secondSource = cold('--d--e--f--g--|');

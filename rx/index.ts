@@ -1217,7 +1217,8 @@ export function zip(...observables: Observable<unknown>[]) {
 						if (hasNext) subs.next(buffer.map(b => b?.shift()));
 					}
 				}
-				observables.forEach((o, id) => {
+				for (const [id, o] of observables.entries()) {
+					if (subs.closed) break;
 					const bucket: unknown[] = (buffer[id] = []);
 					o.subscribe({
 						next(val) {
@@ -1231,7 +1232,7 @@ export function zip(...observables: Observable<unknown>[]) {
 						},
 						signal: subs.signal,
 					});
-				});
+				}
 			});
 }
 
@@ -1253,7 +1254,8 @@ export function combineLatest(...observables: Observable<unknown>[]) {
 				const emitted: boolean[] = new Array(len);
 				const last = new Array(len);
 
-				observables.forEach((o, id) =>
+				for (const [id, o] of observables.entries()) {
+					if (subs.closed) break;
 					o.subscribe({
 						next(val) {
 							last[id] = val;
@@ -1268,8 +1270,8 @@ export function combineLatest(...observables: Observable<unknown>[]) {
 							if (--len <= 0) subs.complete();
 						},
 						signal: subs.signal,
-					}),
-				);
+					});
+				}
 			});
 }
 

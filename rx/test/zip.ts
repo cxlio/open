@@ -1,8 +1,21 @@
-import { cold, expectLog } from './util.js';
-import { zip, from } from '../index.js';
+import { cold, expectLog, expectSetupTermination } from './util.js';
+import { zip, from, EMPTY, of, throwError } from '../index.js';
 import { spec } from '@cxl/spec';
 
 export default spec('zip', it => {
+	it.should('skip later inputs after a synchronous error', a => {
+		const error = new Error('failed');
+		expectSetupTermination(a, zip, throwError(error), error);
+	});
+
+	it.should('combine synchronous values and complete once', a => {
+		expectLog(a, zip(of(1), of(2)), '(1,2|)');
+	});
+
+	it.should('skip later inputs after synchronous completion', a => {
+		expectSetupTermination(a, zip, EMPTY, 'complete');
+	});
+
 	it.should('combine a source with a second', a => {
 		const a1 = cold('---1---2---3---');
 		const asubs = '^';

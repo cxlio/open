@@ -1,5 +1,7 @@
 import {
 	Observable,
+	defer,
+	of,
 	BehaviorSubject,
 	Subject,
 } from '../index.js';
@@ -186,4 +188,34 @@ export function cold(
 
 export function replaceValues(src: string, values: Record<string, string>) {
 	return src.replace(/./g, c => values[c] || c);
+}
+
+export function expectSetupTermination(
+	a: TestApi,
+	combine: (...inputs: Observable<unknown>[]) => Observable<unknown>,
+	terminal: Observable<never>,
+	expected: Error | 'complete',
+) {
+	let starts = 0;
+	let teardowns = 0;
+	const active = new Observable(subs => {
+		subs.signal.subscribe(() => teardowns++);
+	});
+	const later = defer(() => {
+		starts++;
+		return of(1);
+	});
+
+	for (const prefix of [[], [active]]) {
+		const events: unknown[] = [];
+		combine(...prefix, terminal, later).subscribe({
+			next: value => events.push(value),
+			error: error => events.push(error),
+			complete: () => events.push('complete'),
+		});
+		a.equal(events.length, 1);
+		a.equal(events[0], expected);
+	}
+	a.equal(teardowns, 1);
+	a.equal(starts, 0);
 }

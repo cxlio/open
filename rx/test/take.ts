@@ -52,6 +52,32 @@ export default spec('take', a => {
 		a.ok(completed);
 	});
 
+	a.should('complete once when completion emits into the source', a => {
+		for (const piped of [false, true]) {
+			const source = new Subject<number>();
+			const stream = piped ? source.pipe(take(1)) : source.take(1);
+			const events: (number | string)[] = [];
+			const sibling: number[] = [];
+			let teardowns = 0;
+			source.subscribe(value => sibling.push(value));
+			const sub = stream.subscribe({
+				next: value => events.push(value),
+				complete() {
+					events.push('done');
+					source.next(2);
+				},
+			}) as Subscriber<number>;
+			sub.signal.subscribe(() => teardowns++);
+
+			source.next(1);
+			a.ok(sub.closed);
+			source.next(3);
+			a.equalValues(events, [1, 'done']);
+			a.equalValues(sibling, [1, 2, 3]);
+			a.equal(teardowns, 1);
+		}
+	});
+
 	a.should('complete immediately without starting the source on take(0)', a => {
 		for (const fail of [false, true]) {
 			let starts = 0;

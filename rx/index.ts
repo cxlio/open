@@ -79,6 +79,7 @@ export function Subscriber<T>(
 	subscribe?: SubscribeFunction<T>,
 ) {
 	let closed = false;
+	let completing = false;
 	let cancellation: Subscription | undefined;
 
 	const result = {
@@ -97,7 +98,8 @@ export function Subscriber<T>(
 			}
 		},
 		complete() {
-			if (!closed) {
+			if (!closed && !completing) {
+				completing = true;
 				try {
 					observer.complete?.();
 				} catch (error) {

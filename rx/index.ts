@@ -121,6 +121,7 @@ export function Subscriber<T>(
 
 	function error<ErrorT>(e: ErrorT) {
 		if (closed) throw e;
+		if (completing) return;
 		if (!observer.error) return finish({ error: e });
 		try {
 			observer.error(e);

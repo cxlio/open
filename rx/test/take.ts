@@ -78,6 +78,32 @@ export default spec('take', a => {
 		}
 	});
 
+	a.should('ignore a source error during completion', a => {
+		for (const piped of [false, true]) {
+			const source = new Subject<number>();
+			const stream = piped ? source.pipe(take(1)) : source.take(1);
+			const events: unknown[] = [];
+			const siblingErrors: unknown[] = [];
+			let teardowns = 0;
+			const sub = stream.subscribe({
+				next: value => events.push(value),
+				error: error => events.push(error),
+				complete() {
+					events.push('done');
+					source.error('failed');
+				},
+			}) as Subscriber<number>;
+			sub.signal.subscribe(() => teardowns++);
+			source.subscribe({ error: error => siblingErrors.push(error) });
+
+			source.next(1);
+			a.equalValues(events, [1, 'done']);
+			a.equalValues(siblingErrors, ['failed']);
+			a.ok(sub.closed);
+			a.equal(teardowns, 1);
+		}
+	});
+
 	a.should('complete immediately without starting the source on take(0)', a => {
 		for (const fail of [false, true]) {
 			let starts = 0;

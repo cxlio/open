@@ -1175,6 +1175,46 @@ export default spec('font stall', async s => {
 		}
 	});
 
+	s.test('node coverage paths', async a => {
+		const root = await mkdtemp(join(tmpdir(), 'cxl-coverage-'));
+		const specUrl = import.meta.resolve('@cxl/spec');
+
+		async function check(dir: string, name = 'calc.js') {
+			const suite = join(root, dir);
+			const entryFile = join(suite, 'suite.mjs');
+			await mkdir(suite);
+			await mkdir(suite + '-other');
+			await writeFile(join(suite + '-other', 'outside.js'), 'export const outside = true;');
+			await writeFile(join(suite, name),
+				'export function used() { return 1; } export function unused() { return 2; }');
+			await writeFile(entryFile, `import { spec } from ${JSON.stringify(specUrl)};
+import { used } from './${name}';
+import '../${dir}-other/outside.js';
+export default spec('fixture', s => s.test('used', a => a.equal(used(), 1)));`);
+			const report = await run({
+				node: true,
+				entryFile,
+				reportPath: join(suite, 'report.json'),
+				sources: new Map(),
+				log: console.log.bind(console),
+			});
+			a.equal(report.success, true);
+			a.equalValues(report.coverage?.map(file => file.url), [name]);
+			const unused = report.coverage?.[0]?.functionReports.find(fn => fn.functionName === 'unused');
+			a.equal(unused?.covered, false);
+			return report.summary.coverage;
+		}
+
+		try {
+			const plain = await check('demo');
+			a.ok(plain && plain.functionCoveragePct < 100 && plain.blockCoveragePct < 100);
+			a.equalValues(await check('demo space'), plain);
+			await check('named', 'calc file.js');
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	});
+
 	s.test('node console output', async a => {
 		const dir = await mkdtemp(join(tmpdir(), 'cxl-spec-runner-'));
 		try {

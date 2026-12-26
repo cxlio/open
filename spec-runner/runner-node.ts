@@ -1,4 +1,5 @@
-import { resolve, dirname } from 'path';
+import { resolve, dirname, isAbsolute, relative, sep } from 'path';
+import { fileURLToPath } from 'url';
 import * as inspector from 'inspector';
 
 import type {
@@ -53,10 +54,17 @@ async function recordCoverage(
 	return {
 		coverage: coverage.result.flatMap(n => {
 			if (!n.url || n.url.startsWith('node:')) return [];
-			if (n.url.startsWith('file:///')) {
-				const rel = n.url.slice(7);
-				if (!rel.startsWith(rootPath)) return [];
-				n.url = rel.slice(rootPath.length + 1);
+			if (n.url.startsWith('file:')) {
+				let path: string;
+				try {
+					path = fileURLToPath(n.url);
+				} catch {
+					return [];
+				}
+				const rel = relative(rootPath, path);
+				if (!rel || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel))
+					return [];
+				n.url = rel;
 			}
 			return [n];
 		}),

@@ -485,8 +485,10 @@ export class ReplaySubject<T, ErrorT = unknown> extends Subject<T, ErrorT> {
 	}
 
 	protected onSubscribe(subscriber: Subscriber<T>) {
-		if (!this.buffer.length && !this.closed)
-			return super.onSubscribe(subscriber);
+		if (!this.buffer.length) {
+			if (subscriber.closed) return;
+			if (!this.closed) return super.onSubscribe(subscriber);
+		}
 
 		const bounded = !this.closed && this.bufferSize !== Infinity;
 		const replay: ReplayCursor<T> = { index: 0 };

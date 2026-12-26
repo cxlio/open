@@ -2,6 +2,7 @@ import {
 	Observable,
 	Reference,
 	ReplaySubject,
+	Signal,
 	Subscriber,
 	be,
 	filter,
@@ -684,6 +685,31 @@ export default spec('rx', suite => {
 		}),
 
 		spec('ReplaySubject', a => {
+			for (const size of [undefined, 0]) {
+				a.should(`skip cached errors after cancellation with size ${size ?? 'default'}`, a => {
+					const subject = new ReplaySubject<number>(size);
+					const failure = new Error('stored');
+					if (size === 0) subject.next(1);
+					subject.error(failure);
+
+					const signal = new Signal();
+					signal.next();
+					const events: unknown[] = [];
+					const observer = {
+						next: (value: number) => events.push(value),
+						error: (err: unknown) => events.push(err),
+						complete: () => events.push('complete'),
+					};
+					const cancelled = subject.subscribe({ ...observer, signal });
+					a.equal(Reflect.get(cancelled, 'closed'), true);
+					a.equal(events.length, 0);
+					const active = subject.subscribe(observer);
+					a.equal(Reflect.get(active, 'closed'), true);
+					a.equal(events.length, 1);
+					a.equal(events[0], failure);
+				});
+			}
+
 			a.should('add the observer before running subscription code', a => {
 				const subject = new ReplaySubject<number>();
 				subject.next(1);

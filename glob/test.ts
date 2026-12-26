@@ -74,6 +74,27 @@ export default spec('glob', s => {
 		}
 	});
 
+	s.test('top-level alternatives respect both path boundaries', a => {
+		for (const options of [undefined, { gitignore: true }]) {
+			const files = 'src/index.ts|lib/index.ts';
+			isMatch(a, 'src/index.ts', files, options);
+			isMatch(a, 'lib/index.ts', files, options);
+			isNotMatch(a, 'src/index.ts.bak', files, options);
+			isNotMatch(a, 'other/lib/index.ts', files, options);
+
+			const dirs = ['dist/**', 'build/**'];
+			for (const pattern of [dirs.join('|'), dirs]) {
+				for (const path of ['dist', 'build', 'dist/a/b', 'build/a/b'])
+					isMatch(a, path, pattern, options);
+				isNotMatch(a, 'dist-old/file', pattern, options);
+				isNotMatch(a, 'other/build/file', pattern, options);
+			}
+
+			isMatch(a, 'a|b', 'a\\|b', options);
+			isNotMatch(a, 'a', 'a\\|b', options);
+		}
+	});
+
 	s.test('terminal globstars in alternatives respect directory boundaries', a => {
 		for (const options of [undefined, { gitignore: true }]) {
 			for (const pattern of ['{dist/**,lib/**}', '@(dist/**|lib/**)']) {

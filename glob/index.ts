@@ -57,6 +57,7 @@ function globToRegexString(
 	let reStr = '';
 	let inGroup = 0;
 	let inParens = 0;
+	let hasTopLevelAlternation = false;
 	let lastSeparator = -1;
 	let inQuotes = false;
 	let isStartOfPath = true;
@@ -294,6 +295,7 @@ function globToRegexString(
 	function parseSeparator(c: string, la: string | undefined) {
 		switch (c) {
 			case '|':
+				if (!inGroup && !inParens) hasTopLevelAlternation = true;
 				reStr += gitignore && glob[i - 1] === '/' ? '?|' : '|';
 				return true;
 			case ',':
@@ -323,6 +325,10 @@ function globToRegexString(
 			default:
 				return false;
 		}
+	}
+
+	function groupAlternatives() {
+		return hasTopLevelAlternation ? `(?:${reStr})` : reStr;
 	}
 
 	function parseStar(la: string | undefined) {
@@ -401,7 +407,7 @@ function globToRegexString(
 	const bareLiteral = gitignore && !/[/\\*?[(|{"]/.test(glob);
 	const suffix = dirOnly || bareLiteral ? '(?:/.*)?$' : '/?$';
 
-	return `${prefix}${reStr}${suffix}`;
+	return `${prefix}${groupAlternatives()}${suffix}`;
 }
 
 /**

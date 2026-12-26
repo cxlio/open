@@ -489,6 +489,28 @@ export default spec('glob', s => {
 		isMatch(a, 'z.js', '**/*.js');
 		isMatch(a, 'foo', '**/foo');
 	});
+	s.test('filename wildcard alternatives exclude implicit dotfiles', a => {
+		for (const options of [undefined, { gitignore: true }]) {
+			for (const pattern of [
+				['*.js', '*.ts'],
+				'*.js|*.ts',
+				'*.ts|*.js',
+				'{*.js,*.ts}',
+				'{*.ts,*.js}',
+				'(*.js|*.ts)',
+				'(*.ts|*.js)',
+			]) {
+				isNotMatch(a, '.env.js', pattern, options);
+				isNotMatch(a, '.env.ts', pattern, options);
+				isMatch(a, 'main.js', pattern, options);
+				isMatch(a, 'main.ts', pattern, options);
+			}
+			isNotMatch(a, 'src/.env.ts', 'src/{*.js,*.ts}', options);
+			isMatch(a, '.env.ts', '{*.js,.*.ts}', options);
+			isMatch(a, 'ui.v2.ts', '{ui,api}*.ts', options);
+		}
+	});
+
 	s.test('dot files', a => {
 		a.test(
 			'should not match dotfiles when a leading dot is not defined in a path segment',

@@ -331,6 +331,15 @@ function globToRegexString(
 		return hasTopLevelAlternation ? `(?:${reStr})` : reStr;
 	}
 
+	function startsAlternative() {
+		const prev = glob[i - 1];
+		return (
+			prev === '|' ||
+			(inParens > 0 && prev === '(') ||
+			(inGroup > 0 && (prev === '{' || prev === ','))
+		);
+	}
+
 	function parseStar(la: string | undefined) {
 		if (inQuotes) {
 			reStr += '\\*';
@@ -357,8 +366,9 @@ function globToRegexString(
 			i++;
 			return;
 		}
+		const segmentStar = '(?!(?<=^|/)[.])[^/]*';
 		if (la === '/') {
-			reStr += '(?!(?<=^|/)[.])[^/]*/';
+			reStr += segmentStar + '/';
 			i++;
 			return;
 		}
@@ -367,7 +377,10 @@ function globToRegexString(
 				la === '.'
 					? '(?:[^./][^/]*)(?:/$)?'
 					: `(?:[^./][^/]*)${la ? '?(?:/$)?' : '/?'}`;
-		else reStr += `[^/]*${la ? '(?:/$)?' : '/?'}`;
+		else {
+			reStr += startsAlternative() ? segmentStar : '[^/]*';
+			reStr += la ? '(?:/$)?' : '/?';
+		}
 		isStartOfPath = false;
 	}
 

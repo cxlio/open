@@ -400,6 +400,7 @@ export class ReplaySubject<T, ErrorT = unknown> extends Subject<T, ErrorT> {
 	}
 
 	next(val: T) {
+		if (this.bufferSize === 0) return super.next(val);
 		if (this.buffer.length === this.bufferSize) this.buffer.shift();
 
 		this.buffer.push(val);

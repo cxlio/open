@@ -3,6 +3,78 @@ import { be, concat, defer, observable, of, subject, timer } from '../index.js';
 import { spec } from '@cxl/spec';
 
 export default spec('switchMap', it => {
+	it.should('keep only the latest inner when the projection re-enters', a => {
+		const source = subject<number>();
+		const stale = subject<string>();
+		const latest = subject<string>();
+		const subscriptions: number[] = [];
+		const events: string[] = [];
+
+		source
+			.switchMap(value => {
+				if (value === 1) source.next(2);
+				return defer(() => {
+					subscriptions.push(value);
+					return value === 1 ? stale : latest;
+				});
+			})
+			.subscribe({
+				next: value => events.push(value),
+				complete: () => events.push('complete'),
+			});
+
+		source.next(1);
+		a.equalValues(subscriptions, [2]);
+		stale.next('stale');
+		stale.complete();
+		source.complete();
+		latest.next('latest');
+		latest.complete();
+		a.equalValues(events, ['latest', 'complete']);
+	});
+
+	it.should('cancel the latest inner once after projection re-entry', a => {
+		const source = subject<number>();
+		const released: number[] = [];
+		const subscription = source
+			.switchMap(value => {
+				if (value === 1) source.next(2);
+				return observable(subscriber => {
+					subscriber.signal.subscribe(() => released.push(value));
+				});
+			})
+			.subscribe();
+
+		source.next(1);
+		a.equal(released.length, 0);
+		subscription.unsubscribe();
+		subscription.unsubscribe();
+		a.equalValues(released, [2]);
+	});
+
+	it.should('ignore a promise rejected after projection re-entry', async a => {
+		const source = subject<number>();
+		const pending = Promise.withResolvers<string>();
+		const events: unknown[] = [];
+		source
+			.switchMap(value => {
+				if (value === 2) return Promise.resolve('latest');
+				source.next(2);
+				return pending.promise;
+			})
+			.subscribe({
+				next: value => events.push(value),
+				error: err => events.push(err),
+				complete: () => events.push('complete'),
+			});
+
+		source.next(1);
+		source.complete();
+		pending.reject(new Error('stale'));
+		await timer(0);
+		a.equalValues(events, ['latest', 'complete']);
+	});
+
 	it.should('ignore a superseded promise rejection', async a => {
 		const source = subject<Promise<string>>();
 		const pending = Promise.withResolvers<string>();

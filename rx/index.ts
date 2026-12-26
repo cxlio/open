@@ -756,38 +756,46 @@ export function switchMap<T, T2>(
 export function switchMap<T>(project: (val: T) => ObservableInput<unknown>) {
 	return (source: Observable<T>) =>
 		observable<unknown>(subscriber => {
-			let hasSubscription = false;
 			let completed = false;
-			let signal: Signal | undefined;
-
-			const cleanUp = () => {
-				signal?.next();
-				hasSubscription = false;
-				if (completed) subscriber.complete();
-			};
+			let active: Signal | undefined;
 			const outerSignal = new Signal();
 
 			subscriber.signal.subscribe(() => {
-				cleanUp();
 				outerSignal.next();
+				active?.next();
 			});
 
 			source.subscribe({
 				next(val: T) {
-					cleanUp();
-					signal = new Signal();
-					hasSubscription = true;
-					from(project(val)).subscribe({
+					const previous = active;
+					const signal = new Signal();
+					active = signal;
+					previous?.next();
+					if (signal.closed) return;
+
+					const input = project(val);
+					if (active !== signal || subscriber.closed) {
+						if (input instanceof Promise)
+							input.catch(() => undefined);
+						return;
+					}
+
+					from(input).subscribe({
 						next: subscriber.next,
 						error: subscriber.error,
-						complete: cleanUp,
+						complete() {
+							signal.next();
+							if (active !== signal) return;
+							active = undefined;
+							if (completed) subscriber.complete();
+						},
 						signal,
 					});
 				},
 				error: subscriber.error,
 				complete() {
 					completed = true;
-					if (!hasSubscription) subscriber.complete();
+					if (!active) subscriber.complete();
 				},
 				signal: outerSignal,
 			});

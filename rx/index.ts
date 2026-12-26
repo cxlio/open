@@ -1077,16 +1077,21 @@ export function shareReplay<T>(bufferSize?: number): Operator<T, T> {
 	return (source: Observable<T>) => {
 		const subject = new ReplaySubject<T>(bufferSize);
 		let refCount = 0;
+		let connected = false;
 		return observable<T>(subs => {
-			refCount++;
+			const first = refCount++ === 0;
+			subs.signal.subscribe(() => {
+				if (--refCount === 0) {
+					connected = false;
+					subject.signal.next();
+				}
+			});
 			subject.subscribe(subs);
-			if (refCount === 1 && !subject.closed) {
+			if (first && refCount && !connected && !subject.closed) {
+				connected = true;
 				if (subject.signal.closed) subject.signal = new Signal();
 				source.subscribe(subject);
 			}
-			subs.signal.subscribe(() => {
-				if (--refCount === 0) subject.signal.next();
-			});
 		});
 	};
 }

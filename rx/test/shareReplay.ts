@@ -1,7 +1,69 @@
 import { spec } from '@cxl/spec';
-import { observable, shareReplay } from '../index.js';
+import { observable, shareReplay, take, type Subscription } from '../index.js';
 
 export default spec('shareReplay', it => {
+	for (const warm of [true, false]) {
+		const cache = warm ? 'warm' : 'cold';
+		it.should(`stop work after take(1) with a ${cache} cache`, a => {
+			let starts = 0;
+			let stops = 0;
+			let work = 0;
+			const shared = observable<number>(subscriber => {
+				starts++;
+				subscriber.signal.subscribe(() => stops++);
+				for (let i = 0; i < 5 && !subscriber.closed; i++)
+					subscriber.next(++work);
+			}).pipe(shareReplay(1));
+
+			if (warm) shared.subscribe().unsubscribe();
+			const values: number[] = [];
+			const once = shared.pipe(take(1));
+			once.subscribe(value => values.push(value));
+			once.subscribe(value => values.push(value));
+			a.equal(values.join(), warm ? '5,5' : '1,1');
+			a.equal(starts, 1);
+			a.equal(work, warm ? 5 : 1);
+			a.equal(stops, 1);
+
+			const live = shared.subscribe(value => values.push(value));
+			a.equal(starts, 2);
+			a.equal(stops, 1);
+			a.equal(
+				values.slice(2).join(),
+				warm ? '5,6,7,8,9,10' : '1,2,3,4,5,6',
+			);
+			live.unsubscribe();
+			a.equal(stops, 2);
+		});
+	}
+
+	it.should('connect once when a listener joins during replay', a => {
+		let starts = 0;
+		let stops = 0;
+		const shared = observable<number>(subscriber => {
+			subscriber.signal.subscribe(() => stops++);
+			if (++starts === 1) {
+				subscriber.next(1);
+				subscriber.next(2);
+			} else subscriber.next(3);
+		}).pipe(shareReplay(2));
+
+		shared.subscribe().unsubscribe();
+		const replay: number[] = [];
+		const values: number[] = [];
+		let live!: Subscription;
+		shared.pipe(take(2)).subscribe(value => {
+			replay.push(value);
+			if (value === 1) live = shared.subscribe(v => values.push(v));
+		});
+		a.equal(starts, 2);
+		a.equal(replay.join(), '1,2');
+		a.equal(values.join(), '1,2,3');
+		a.equal(stops, 1);
+		live.unsubscribe();
+		a.equal(stops, 2);
+	});
+
 	it.should('reconnect after the last listener leaves', a => {
 		let starts = 0;
 		let stops = 0;

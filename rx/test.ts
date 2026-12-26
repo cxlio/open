@@ -16,6 +16,7 @@ import {
 	ref,
 	takeWhile,
 	tap,
+	timer,
 	toPromise,
 } from './index.js';
 import combineLatestSuite from './test/combineLatest.js';
@@ -95,6 +96,72 @@ export default spec('rx', suite => {
 		zipSuite,
 		subjectSuite,
 		throttleTimeSuite,
+		spec('projection cancellation', it => {
+			for (const op of ['mergeMap', 'concatMap', 'exhaustMap'] as const) {
+				it.should(`discard cancelled ${op} inputs`, async a => {
+					for (const mode of ['immediate', 'delayed', 'lazy']) {
+						const source = new Subject<number>();
+						const pending = Promise.withResolvers<number>();
+						const events: unknown[] = [];
+						const sub = source[op](() => {
+							sub.unsubscribe();
+							if (mode === 'lazy')
+								return observable<number>(() => {
+									events.push('started');
+								});
+							return mode === 'immediate'
+								? Promise.reject(new Error(mode))
+								: pending.promise;
+						}).subscribe({
+							next: value => events.push(value),
+							error: error => events.push(error),
+							complete: () => events.push('complete'),
+						});
+
+						source.next(1);
+						if (mode === 'delayed') {
+							await timer(0);
+							pending.reject(new Error(mode));
+						}
+						await timer(0);
+						a.ok((sub as Subscriber<number>).closed);
+						a.equal(events.length, 0);
+					}
+				});
+
+				it.should(`forward live ${op} rejection once`, async a => {
+					const failure = new Error('live');
+					const errors: unknown[] = [];
+					of(1)[op](() => Promise.reject(failure)).subscribe({
+						error: error => errors.push(error),
+					});
+					await timer(0);
+					a.equal(errors.length, 1);
+					a.ok(errors[0] === failure);
+				});
+			}
+
+			it.should('handle rejection during queued concatMap cancellation', async a => {
+				const source = new Subject<number>();
+				const first = new Subject<number>();
+				const events: unknown[] = [];
+				const sub = source.concatMap(value => {
+					if (value === 1) return first;
+					sub.unsubscribe();
+					return Promise.reject(new Error('queued'));
+				}).subscribe({
+					next: value => events.push(value),
+					error: error => events.push(error),
+					complete: () => events.push('complete'),
+				});
+				source.next(1);
+				source.next(2);
+				first.complete();
+				await timer(0);
+				a.ok((sub as Subscriber<number>).closed);
+				a.equal(events.length, 0);
+			});
+		}),
 		spec('Observable', s => {
 			const test = s.test.bind(s);
 

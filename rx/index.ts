@@ -839,6 +839,10 @@ export function debounceTime<T>(time: number, useTimer = timer): Operator<T> {
 	return switchMap<T, T>(val => useTimer(time).map(() => val));
 }
 
+function discardInput(input: ObservableInput<unknown>): undefined {
+	if (input instanceof Promise) input.catch(() => undefined);
+}
+
 /**
  * Projects each source value to an Observable which is merged in the output Observable,
  * emitting values only from the most recently projected Observable.
@@ -871,11 +875,8 @@ export function switchMap<T>(project: (val: T) => ObservableInput<unknown>) {
 					if (signal.closed) return;
 
 					const input = project(val);
-					if (active !== signal || subscriber.closed) {
-						if (input instanceof Promise)
-							input.catch(() => undefined);
-						return;
-					}
+					if (active !== signal || subscriber.closed)
+						return discardInput(input);
 
 					from(input).subscribe({
 						next: subscriber.next,
@@ -940,7 +941,9 @@ export function mergeMap<T, T2>(project: (val: T) => ObservableInput<T2>) {
 					if (subscriber.closed) return;
 					const inner = new Signal();
 					active.add(inner);
-					from(project(val)).subscribe({
+					const input = project(val);
+					if (inner.closed) return discardInput(input);
+					from(input).subscribe({
 						next: subscriber.next,
 						error: subscriber.error,
 						complete() {
@@ -993,6 +996,7 @@ export function concatMap<T, T2>(project: (val: T) => ObservableInput<T2>) {
 				subscriber.error(error);
 				return;
 			}
+			if (subscriber.closed) return discardInput(input);
 			return from(input).subscribe({
 				next: subscriber.next,
 				error: subscriber.error,
@@ -1073,7 +1077,9 @@ export function exhaustMap<T, T2>(project: (value: T) => ObservableInput<T2>) {
 						current?.next();
 					});
 				}
-				from(project(val)).subscribe({
+				const input = project(val);
+				if (subscriber.closed) return discardInput(input);
+				from(input).subscribe({
 					next: subscriber.next,
 					error: subscriber.error,
 					complete() {

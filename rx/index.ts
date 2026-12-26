@@ -1080,7 +1080,8 @@ export function shareReplay<T>(bufferSize?: number): Operator<T, T> {
 		return observable<T>(subs => {
 			refCount++;
 			subject.subscribe(subs);
-			if (refCount === 1) {
+			if (refCount === 1 && !subject.closed) {
+				if (subject.signal.closed) subject.signal = new Signal();
 				source.subscribe(subject);
 			}
 			subs.signal.subscribe(() => {

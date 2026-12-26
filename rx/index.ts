@@ -79,7 +79,7 @@ export function Subscriber<T>(
 	subscribe?: SubscribeFunction<T>,
 ) {
 	let closed = false;
-	let completing = false;
+	let terminating = false;
 	let cancellation: Subscription | undefined;
 
 	const result = {
@@ -90,7 +90,7 @@ export function Subscriber<T>(
 		},
 		signal: new Signal(),
 		next(val: T) {
-			if (closed || completing) return;
+			if (closed || terminating) return;
 			try {
 				observer.next?.(val);
 			} catch (e) {
@@ -98,8 +98,8 @@ export function Subscriber<T>(
 			}
 		},
 		complete() {
-			if (!closed && !completing) {
-				completing = true;
+			if (!closed && !terminating) {
+				terminating = true;
 				try {
 					observer.complete?.();
 				} catch (error) {
@@ -121,7 +121,8 @@ export function Subscriber<T>(
 
 	function error<ErrorT>(e: ErrorT) {
 		if (closed) throw e;
-		if (completing) return;
+		if (terminating) return;
+		terminating = true;
 		if (!observer.error) return finish({ error: e });
 		try {
 			observer.error(e);

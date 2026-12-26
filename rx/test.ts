@@ -605,6 +605,63 @@ export default spec('rx', suite => {
 				a.equalValues(events, [1, 'complete', 'return', 'teardown']);
 				a.equalValues(sibling, [1, 0, 2, 3]);
 			});
+			for (const terminal of ['complete', 'error']) {
+				it.should(`ignore next and ${terminal} during error handling`, a => {
+					const source = new Subject<number>();
+					const events: unknown[] = [];
+					const sibling: number[] = [];
+					source.subscribe(value => sibling.push(value));
+					const stream = source.map(value => {
+						if (value % 2) throw new Error('bad' + value);
+						return value;
+					});
+					const sub = stream.subscribe({
+						next: value => events.push(value),
+						complete: () => events.push('complete'),
+						error(error) {
+							const { message } = error as Error;
+							events.push(message);
+							if (message !== 'bad1') return;
+							source.next(2);
+							if (terminal === 'complete') source.complete();
+							else source.next(3);
+							events.push('return');
+						},
+					}) as Subscriber<number>;
+					sub.signal.subscribe(() => events.push('cleanup'));
+
+					source.next(0);
+					source.next(1);
+					a.ok(sub.closed);
+					source.next(4);
+					sub.unsubscribe();
+					a.equalValues(events, [0, 'bad1', 'return', 'cleanup']);
+					a.equalValues(
+						sibling,
+						terminal === 'complete' ? [0, 1, 2] : [0, 1, 2, 3, 4],
+					);
+				});
+			}
+			it.should('clean up before propagating an error handler failure', a => {
+				const failure = new Error('handler');
+				const events: unknown[] = [];
+				const sub = Subscriber({
+					error() {
+						throw failure;
+					},
+				});
+				sub.signal.subscribe(() => events.push('cleanup'));
+				try {
+					sub.error(new Error('source'));
+				} catch (error) {
+					events.push(error);
+				}
+				a.ok(sub.closed);
+				sub.unsubscribe();
+				a.equal(events.length, 2);
+				a.equal(events[0], 'cleanup');
+				a.equal(events[1], failure);
+			});
 			it.should('ignore next messages after unsubscription', a => {
 				let times = 0;
 

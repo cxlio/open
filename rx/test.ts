@@ -3,6 +3,7 @@ import {
 	Reference,
 	ReplaySubject,
 	Signal,
+	Subject,
 	Subscriber,
 	be,
 	filter,
@@ -13,6 +14,7 @@ import {
 	operators,
 	pipe,
 	ref,
+	takeWhile,
 	tap,
 	toPromise,
 } from './index.js';
@@ -579,6 +581,30 @@ export default spec('rx', suite => {
 						});
 				},
 			);
+			it.should('ignore next during takeWhile completion', a => {
+				const source = new Subject<number>();
+				const events: (number | string)[] = [];
+				const sibling: number[] = [];
+				source.subscribe(value => sibling.push(value));
+				const stream = source.pipe(takeWhile(x => x > 0));
+				const sub = stream.subscribe({
+					next: value => events.push(value),
+					complete() {
+						events.push('complete');
+						source.next(2);
+						events.push('return');
+					},
+				}) as Subscriber<number>;
+				sub.signal.subscribe(() => events.push('teardown'));
+
+				source.next(1);
+				source.next(0);
+				a.ok(sub.closed);
+				source.next(3);
+				sub.unsubscribe();
+				a.equalValues(events, [1, 'complete', 'return', 'teardown']);
+				a.equalValues(sibling, [1, 0, 2, 3]);
+			});
 			it.should('ignore next messages after unsubscription', a => {
 				let times = 0;
 

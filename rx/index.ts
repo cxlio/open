@@ -90,7 +90,7 @@ export function Subscriber<T>(
 		},
 		signal: new Signal(),
 		next(val: T) {
-			if (closed) return;
+			if (closed || completing) return;
 			try {
 				observer.next?.(val);
 			} catch (e) {

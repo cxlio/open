@@ -248,6 +248,34 @@ process.stdout.write(JSON.stringify(report), () => process.exit(0));`,
 }
 
 const tester = spec('tester', s => {
+	s.test('attribute nested Node coverage to the suite directory', async a => {
+		const root = await mkdtemp(join(import.meta.dirname, 'node-root-'));
+		try {
+			const dir = join(root, 'dist/pkg/lib');
+			await mkdir(dir, { recursive: true });
+			const entryFile = join(dir, 'suite.js');
+			await writeFile(join(dir, 'index.js'), 'export const value = 42;');
+			await writeFile(entryFile, `import { spec } from ${JSON.stringify(import.meta.resolve('@cxl/spec'))};
+import { value } from './index.js';
+export default spec('nested', s => s.test('value', t => t.equal(value, 42)));`);
+			const report = await run({
+				node: true,
+				entryFile,
+				vfsRoot: root,
+				expectedCoverageFiles: ['/dist/pkg/index.js', '/dist/pkg/lib/index.js', '/dist/pkg/lib/suite.js']
+					.map(url => ({ url, functions: [] })),
+				reportPath: join(root, 'report.json'),
+				sources: new Map(),
+				log: () => {},
+			});
+			a.ok(report.success);
+			a.equalValues(report.coverage?.map(file => file.url), ['index.js', '/dist/pkg/index.js']);
+			a.ok((report.coverage?.[0]?.blockCovered ?? 0) > 0);
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	});
+
 	s.test('exclude nested Node suite from coverage', async a => {
 		const dir = await mkdtemp(join(import.meta.dirname, 'node-entry-'));
 		try {
@@ -2392,6 +2420,68 @@ export default spec('managed proxy fixture', async s => {
 			a.equal(report.coverage?.length, 1);
 			a.equal(report.coverage?.[0]?.url, 'index.js');
 			a.equal(report.summary.coverage?.blockCoveragePct, 62.5);
+		});
+
+		it.should('ignore unexpected same-basename scripts in either order', async a => {
+			for (const [expected, other] of [
+				['index.js', 'vendor/index.js'],
+				['index.js', '/dist/other/index.js'],
+				['lib/index.js', 'index.js'],
+				['/dist/pkg/index.js', 'vendor/index.js'],
+			] as const) {
+				const url = expected.replace('/dist/pkg/', '');
+				const options = {
+					entryFile: 'test.js',
+					expectedCoverageFiles: [script(expected, 0)],
+				};
+				for (const count of [0, 1]) {
+					const actual = script(url, count);
+					const unexpected = script(other, 1 - count);
+					for (const scripts of [[actual, unexpected], [unexpected, actual], [unexpected]]) {
+						const report = await generateReport(suite, scripts, options);
+						const hits = scripts.includes(actual) ? count : 0;
+						const totals = report.summary.coverage;
+						a.equal(report.coverage?.[0]?.url, scripts.includes(actual) ? url : expected);
+						a.equal(totals?.fileTotal, 1);
+						a.equal(totals?.blockTotal, 100);
+						a.equal(totals?.blockCovered, hits * 100);
+						a.equal(totals?.functionCovered, hits);
+					}
+				}
+			}
+		});
+
+		it.should('prefer exact coverage over package aliases and reject ambiguous aliases', async a => {
+			const root = script('index.js', 0);
+			const pkg = script('/spec-runner/index.js', 1);
+			for (const scripts of [[root, pkg], [pkg, root], [pkg]]) {
+				const report = await generateReport(suite, scripts, {
+					entryFile: 'dist/spec-runner/test.js',
+					coverageRoot: 'dist',
+					expectedCoverageFiles: [root],
+				});
+				a.equal(report.summary.coverage?.blockCovered, scripts.includes(root) ? 0 : 100);
+			}
+			const report = await generateReport(suite, [script('index.js', 1)], {
+				expectedCoverageFiles: [
+					script('/dist/pkg/index.js', 0),
+					script('/dist/other/index.js', 0),
+				],
+			});
+			a.equal(report.summary.coverage?.fileTotal, 2);
+			a.equal(report.summary.coverage?.blockCovered, 0);
+		});
+
+		it.should('keep VFS-rooted scripts distinct from suite-relative scripts', async a => {
+			for (const expected of ['/spec-runner/index.js', 'index.js']) {
+				const report = await generateReport(suite, [script('/index.js', 1)], {
+					entryFile: 'dist/spec-runner/test.js',
+					coverageRoot: 'dist',
+					expectedCoverageFiles: [script(expected, 0)],
+				});
+				a.equal(report.coverage?.[0]?.url, expected);
+				a.equal(report.summary.coverage?.blockCovered, 0);
+			}
 		});
 
 		it.should('keep root and nested index coverage distinct', async a => {

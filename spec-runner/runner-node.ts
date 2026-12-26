@@ -169,6 +169,7 @@ export default async function runNode(app: SpecRunner) {
 		await writeDocument(result);
 		const report = await generateReport(result, coverage, {
 			entryFile: app.entryFile,
+			coverageRoot: app.vfsRoot,
 			expectedCoverageFiles: app.expectedCoverageFiles,
 		});
 		report.benchmark = benchmark;

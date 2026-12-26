@@ -5,7 +5,7 @@ import type {
 } from '@cxl/spec';
 import type { BenchmarkReport } from './benchmark.js';
 import { writeFile } from 'fs/promises';
-import { basename, dirname, resolve } from 'path';
+import { basename, dirname, relative, resolve } from 'path';
 
 export interface TestResult {
 	success: boolean;
@@ -160,37 +160,41 @@ function normalizePath(path: string) {
 	return path.replace(/\\/g, '/').replace(/^\.\//, '');
 }
 
-function coverageKey(path: string) {
-	return normalizePath(path).replace(/^\/+/, '');
+function coverageAlias(options?: ReportOptions) {
+	if (options?.coverageRoot === undefined)
+		return (path: string) => path.match(/^\/dist\/[^/]+\/(.+)$/)?.[1];
+
+	const directory = dirname(normalizePath(options.entryFile ?? '.'));
+	const suite = normalizePath(relative(options.coverageRoot, directory));
+	const prefix = suite ? '/' + suite + '/' : '/';
+	return (path: string) => {
+		if (!path.startsWith('/')) return prefix + path;
+		if (path.startsWith(prefix)) return path.slice(prefix.length);
+	};
 }
 
-function resolveCoveragePath(path: string, paths: Set<string>) {
-	const key = coverageKey(path);
-	if (paths.has(key)) return key;
-
-	let suffix: string | undefined;
-	let prefixed: string | undefined;
-	for (const candidate of paths) {
-		if (
-			key.endsWith(`/${candidate}`) &&
-			(!suffix || candidate.length > suffix.length)
-		) {
-			suffix = candidate;
-		} else if (
-			candidate.endsWith(`/${key}`) &&
-			(!prefixed || candidate.length < prefixed.length)
-		) {
-			prefixed = candidate;
-		}
+function expectedCoveragePaths(files: TestCoverage[], options?: ReportOptions) {
+	const aliasFor = coverageAlias(options);
+	const paths = new Map<string, string | undefined>();
+	for (const file of files) {
+		const key = normalizePath(file.url);
+		const alias = aliasFor(key);
+		if (alias)
+			paths.set(alias, paths.has(alias) && paths.get(alias) !== key ? undefined : key);
 	}
-	return suffix ?? prefixed ?? key;
+	for (const file of files) {
+		const key = normalizePath(file.url);
+		paths.set(key, key);
+	}
+	return paths;
 }
 
 function generateCoverageReport(
 	coverage: Coverage,
 	options?: ReportOptions,
 ) {
-	const root = options?.coverageRoot ?? dirname(options?.entryFile ?? '.');
+	const suiteDirectory = dirname(normalizePath(options?.entryFile ?? '.'));
+	const root = options?.coverageRoot ?? suiteDirectory;
 	const entries = new Set(
 		[options?.entryFile, ...(options?.additionalEntries ?? [])]
 			.filter((entry): entry is string => !!entry)
@@ -200,33 +204,27 @@ function generateCoverageReport(
 	function isTestCoverageFile(url: string) {
 		const path = normalizePath(url);
 		return /^test(?:-.+)?\.js$/.test(basename(path)) ||
-			entries.has(resolve(path)) ||
-			entries.has(resolve(root, path.replace(/^\/+/, '')));
+			entries.has(path.startsWith('/')
+				? resolve(root, path.slice(1))
+				: resolve(suiteDirectory, path));
 	}
 
 	const filtered = new Map<string, TestCoverage>();
 	const expected = options?.expectedCoverageFiles;
-	const expectedPaths = expected
-		? new Set(expected.map(file => coverageKey(file.url)))
-		: undefined;
+	const paths = expected && expectedCoveragePaths(expected, options);
 	const ignoreRegex = /(?:^|\/)node_modules(?:\/|$)/;
 	for (const script of coverage) {
 		const url = script.url;
 		const normalized = normalizePath(url);
 		if (ignoreRegex.test(normalized)) continue;
-		const path = expectedPaths
-			? resolveCoveragePath(url, expectedPaths)
-			: normalized;
-		if (
-			(!expectedPaths || expectedPaths.has(path)) &&
-			!isTestCoverageFile(url)
-		) {
-			filtered.set(path, script);
-		}
+		const path = paths ? paths.get(normalized) : normalized;
+		if (path === undefined || isTestCoverageFile(url)) continue;
+		if (filtered.has(path) && path !== normalized) continue;
+		filtered.set(path, script);
 	}
 
 	for (const file of expected ?? []) {
-		const path = coverageKey(file.url);
+		const path = normalizePath(file.url);
 		if (
 			!isTestCoverageFile(file.url) &&
 			!filtered.has(path)

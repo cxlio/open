@@ -79,6 +79,7 @@ export function Subscriber<T>(
 	subscribe?: SubscribeFunction<T>,
 ) {
 	let closed = false;
+	let cancellation: Subscription | undefined;
 
 	const result = {
 		error,
@@ -99,33 +100,53 @@ export function Subscriber<T>(
 			if (!closed) {
 				try {
 					observer.complete?.();
-				} finally {
-					unsubscribe();
+				} catch (error) {
+					return finish({ error });
 				}
+				unsubscribe();
 			}
 		},
 	};
 
-	observer.signal?.subscribe(unsubscribe);
+	cancellation = observer.signal?.subscribe(unsubscribe);
+	if (result.closed) releaseCancellation();
+
+	function releaseCancellation() {
+		const registration = cancellation;
+		cancellation = undefined;
+		registration?.unsubscribe();
+	}
 
 	function error<ErrorT>(e: ErrorT) {
-		if (!closed) {
-			if (!observer.error) {
-				unsubscribe();
-				throw e;
-			}
-			try {
-				observer.error(e);
-			} finally {
-				unsubscribe();
-			}
-		} else throw e;
+		if (closed) throw e;
+		if (!observer.error) return finish({ error: e });
+		try {
+			observer.error(e);
+		} catch (error) {
+			return finish({ error });
+		}
+		unsubscribe();
 	}
+
 	function unsubscribe() {
+		finish();
+	}
+
+	function finish(failure?: { error: unknown }) {
 		if (!closed) {
 			closed = true;
-			result.signal.next();
+			try {
+				releaseCancellation();
+			} catch (error) {
+				failure ??= { error };
+			}
+			try {
+				result.signal.next();
+			} catch (error) {
+				failure ??= { error };
+			}
 		}
+		if (failure) throw failure.error;
 	}
 
 	try {
@@ -328,19 +349,27 @@ export class Subject<T, ErrorT = unknown> extends Observable<T> {
 export class Signal extends Observable<void> {
 	closed = false;
 	protected observers = new Set<Subscriber<void>>();
+	#detach?: () => void;
 
 	constructor() {
 		super((subscriber: Subscriber<void>) => {
+			if (subscriber.closed) return;
 			if (this.closed) {
 				subscriber.next();
 				subscriber.complete();
-			} else this.observers.add(subscriber);
+			} else {
+				this.observers.add(subscriber);
+				subscriber.signal.#detach = () =>
+					this.observers.delete(subscriber);
+			}
 		});
 	}
 
 	next(): void {
 		if (this.closed) return;
 		this.closed = true;
+		this.#detach?.();
+		this.#detach = undefined;
 		let failure: { error: unknown } | undefined;
 		for (const s of Array.from(this.observers)) {
 			if (s.closed) continue;

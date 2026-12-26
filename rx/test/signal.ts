@@ -1,7 +1,132 @@
 import { spec } from '@cxl/spec';
-import { Signal, observable, publishLast, shareReplay } from '../index.js';
+import {
+	EMPTY,
+	Signal,
+	Subject,
+	finalize,
+	observable,
+	publishLast,
+	shareReplay,
+	throwError,
+} from '../index.js';
 
 export default spec('Signal', it => {
+	it.should('release finished registrations while a sibling stays live', a => {
+		const cancel = new Signal();
+		let registrations = 0;
+		const signal = observable<void>(sub => {
+			registrations++;
+			const registration = cancel.subscribe(() => sub.next());
+			sub.signal.subscribe(() => {
+				registration.unsubscribe();
+				registrations--;
+			});
+		});
+		const source = new Subject<number>();
+		let stops = 0;
+		const values: number[] = [];
+		source.pipe(finalize(() => stops++)).subscribe({
+			signal,
+			next: value => values.push(value),
+		});
+		a.equal(registrations, 1);
+		for (let i = 0; i < 10000; i++) EMPTY.subscribe({ signal });
+		a.equal(registrations, 1);
+		source.next(1);
+		for (let i = 0; i < 10000; i++)
+			source.subscribe({ signal }).unsubscribe();
+		a.equal(registrations, 1);
+		source.next(2);
+		const failure = new Error('handled');
+		throwError(failure).subscribe({
+			signal,
+			error: error => a.equal(error, failure),
+		});
+		a.equal(registrations, 1);
+		source.next(3);
+		a.equal(stops, 0);
+		cancel.next();
+		cancel.next();
+		source.next(4);
+		a.equal(values.join(), '1,2,3');
+		a.equal(stops, 1);
+		a.equal(registrations, 0);
+	});
+
+	it.should('release a cancellation source that emits during registration', a => {
+		let stops = 0;
+		const signal = observable<void>(sub => {
+			sub.next();
+			sub.signal.subscribe(() => stops++);
+		});
+		new Subject().subscribe({ signal });
+		a.equal(stops, 1);
+	});
+
+	it.should('skip already cancelled listeners on a live signal', a => {
+		const live = new Signal();
+		const signal = new Signal();
+		signal.next();
+		let events = '';
+		live.subscribe({ signal, next: () => (events += 'cancelled') });
+		live.subscribe(() => (events += 'live'));
+		live.next();
+		a.equal(events, 'live');
+	});
+
+	it.should('tear down the source even when cancellation cleanup throws', a => {
+		const signal = observable<void>(sub => {
+			sub.signal.subscribe(() => {
+				throw undefined;
+			});
+		});
+		let stops = 0;
+		const source = observable<void>(sub => {
+			sub.signal.subscribe(() => {
+				stops++;
+				throw new Error('second');
+			});
+		});
+		const subscription = source.subscribe({ signal });
+		let caught: unknown = 'not thrown';
+		try {
+			subscription.unsubscribe();
+		} catch (error) {
+			caught = error;
+		}
+		a.equal(caught, undefined);
+		subscription.unsubscribe();
+		a.equal(stops, 1);
+	});
+
+	for (const callback of ['next', 'complete', 'error'] as const) {
+		it.should(`preserve a thrown ${callback} failure through cleanup`, a => {
+			const source = new Subject<void>();
+			let stops = 0;
+			const signal = observable<void>(sub => {
+				sub.signal.subscribe(() => {
+					stops++;
+					throw new Error('cleanup');
+				});
+			});
+			source.subscribe({
+				signal,
+				[callback]: () => {
+					throw undefined;
+				},
+			});
+			let caught: unknown = 'not thrown';
+			try {
+				if (callback === 'error') source.error(new Error('source'));
+				else source[callback]();
+			} catch (error) {
+				caught = error;
+			}
+			a.equal(caught, undefined);
+			a.equal(stops, 1);
+		});
+	}
+
 	it.should('finish cleanup and rethrow the first failure', a => {
 		const signal = new Signal();
 		let events = '';

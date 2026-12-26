@@ -1,5 +1,5 @@
 import { cold, expectLog } from './util.js';
-import { Subject, of, take } from '../index.js';
+import { Subject, Subscriber, observable, of, take } from '../index.js';
 import { spec } from '@cxl/spec';
 
 export default spec('take', a => {
@@ -52,12 +52,26 @@ export default spec('take', a => {
 		a.ok(completed);
 	});
 
-	a.should('be empty on take(0)', a => {
-		const e1 = cold('--b----c---d--|');
-		const e1subs = '^ !'; // Don't subscribe at all
-		const expected = '--|';
-
-		expectLog(a, e1.take(0), expected);
-		a.equal(e1.subscriptions, e1subs);
+	a.should('complete immediately without starting the source on take(0)', a => {
+		for (const fail of [false, true]) {
+			let starts = 0;
+			const source = observable<number>(subscriber => {
+				starts++;
+				if (fail) subscriber.error('unexpected');
+			});
+			for (const stream of [source.take(0), source.pipe(take(0))]) {
+				for (let i = 0; i < 2; i++) {
+					let events = '';
+					const sub = stream.subscribe({
+						next: () => (events += 'n'),
+						error: () => (events += '#'),
+						complete: () => (events += '|'),
+					});
+					a.equal(events, '|');
+					a.equal((sub as Subscriber<number>).closed, true);
+					a.equal(starts, 0);
+				}
+			}
+		}
 	});
 });

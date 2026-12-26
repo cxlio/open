@@ -947,7 +947,8 @@ export function filter<T>(fn: (val: T) => boolean): Operator<T, T> {
 /**
  * Emits only the first count values emitted by the source Observable.
  */
-export function take<T>(howMany: number) {
+export function take<T>(howMany: number): Operator<T, T> {
+	if (howMany === 0) return () => EMPTY;
 	return operatorNext((subs: Subscriber<T>) => {
 		let remaining = howMany;
 		return (val: T) => {

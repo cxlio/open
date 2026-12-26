@@ -36,6 +36,23 @@ export default spec('glob', s => {
 		return list.filter(i => regex.test(i));
 	}
 
+	s.test('*? excludes leading dots but allows internal dots', a => {
+		for (const options of [undefined, { gitignore: true }]) {
+			isNotMatch(a, '.env', '*?*', options);
+			isNotMatch(a, 'src/.env', 'src/*?*', options);
+			isNotMatch(a, 'src/sub/file', 'src/*?*', options);
+			isMatch(a, 'src/a', 'src/*?*', options);
+			isMatch(a, 'src/a.b', 'src/*?*', options);
+			isNotMatch(a, 'src/.env', 'src/*?env', options);
+			isMatch(a, 'src/aenv', 'src/*?env', options);
+			isMatch(a, 'src/a.env', 'src/*?env', options);
+			isNotMatch(a, 'src/.env.ts', 'src/*?*.ts', options);
+			isMatch(a, 'src/a.ts', 'src/*?*.ts', options);
+			isMatch(a, 'src/.env', 'src/.*', options);
+			isMatch(a, 'src/a', 'src/*?(b)a', options);
+		}
+	});
+
 	s.test('slash-free negative extglobs stay within one segment', a => {
 		const pattern = 'rx/!(index).ts';
 		isMatch(a, 'rx/test.ts', pattern);

@@ -249,7 +249,9 @@ function globToRegexString(
 			case '?':
 				if (la !== '(') {
 					if (!glob[i - 1] || glob[i - 1] === '/') reStr += '[^/.]';
-					else reStr += startsAlternative() ? segmentChar : '[^/]';
+					else if (glob[i - 1] === '*' || startsAlternative())
+						reStr += segmentChar;
+					else reStr += '[^/]';
 					isStartOfPath = false;
 				}
 				return true;

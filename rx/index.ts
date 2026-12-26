@@ -253,9 +253,17 @@ export class Subject<T, ErrorT = unknown> extends Observable<T> {
 	 * - This ensures only active subscribers receive new emissions.
 	 */
 	next(a: T): void {
-		if (!this.closed)
-			for (const s of Array.from(this.observers))
-				if (!s.closed) s.next(a);
+		if (this.closed) return;
+		let failure: { error: unknown } | undefined;
+		for (const s of Array.from(this.observers)) {
+			if (s.closed) continue;
+			try {
+				s.next(a);
+			} catch (error) {
+				failure ??= { error };
+			}
+		}
+		if (failure) throw failure.error;
 	}
 
 	/*

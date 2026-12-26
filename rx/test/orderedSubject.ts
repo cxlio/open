@@ -7,6 +7,32 @@ export default spec('OrderedSubject', s => {
 		a.ok(orderedSubject instanceof OrderedSubject);
 	});
 
+	s.test('OrderedSubject finishes delivery before rethrowing', a => {
+		const subject = new OrderedSubject<number>();
+		const values: number[] = [];
+		const error = new Error('first');
+		let calls = 0;
+		subject.subscribe(() => {
+			calls++;
+			subject.next(2);
+			throw error;
+		});
+		subject.subscribe(value => values.push(value));
+
+		let caught;
+		try {
+			subject.next(1);
+		} catch (e) {
+			caught = e;
+		}
+
+		a.equal(caught, error);
+		a.equalValues(values, [1, 2]);
+		subject.next(3);
+		a.equal(calls, 1);
+		a.equalValues(values, [1, 2, 3]);
+	});
+
 	s.test('OrderedSubject emits values in order', function (a) {
 		const orderedSubject = new OrderedSubject<number>();
 		const results: number[] = [];

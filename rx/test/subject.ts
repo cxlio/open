@@ -17,6 +17,63 @@ export default spec('Subject', s => {
 		s.next(c);
 	});
 
+	s.test('Subject finishes delivery before rethrowing', a => {
+		const subject = new Subject<number>();
+		const values: number[] = [];
+		const error = new Error('first');
+		let calls = 0;
+		subject.subscribe(() => {
+			calls++;
+			throw error;
+		});
+		subject.subscribe(value => values.push(value));
+
+		let caught;
+		try {
+			subject.next(1);
+		} catch (e) {
+			caught = e;
+		}
+
+		a.equal(caught, error);
+		a.equalValues(values, [1]);
+		subject.next(3);
+		a.equal(calls, 1);
+		a.equalValues(values, [1, 3]);
+	});
+
+	s.test('next preserves the first failure and the active snapshot', a => {
+		const subject = new Subject<number>();
+		const values: number[] = [];
+		const late: number[] = [];
+		subject.subscribe(() => {
+			removed.unsubscribe();
+			subject.subscribe(value => late.push(value));
+			throw undefined;
+		});
+		const removed = subject.subscribe(value => values.push(-value));
+		let secondCalls = 0;
+		subject.subscribe(() => {
+			secondCalls++;
+			throw new Error('second');
+		});
+		subject.subscribe(value => values.push(value));
+
+		let caught: unknown = 'no failure';
+		try {
+			subject.next(1);
+		} catch (e) {
+			caught = e;
+		}
+
+		a.equal(caught, undefined);
+		a.equal(secondCalls, 1);
+		a.equalValues(values, [1]);
+		a.equalValues(late, []);
+		subject.next(2);
+		a.equalValues(late, [2]);
+	});
+
 	s.test('error', function (a) {
 		const subject = new Subject();
 		let c = 1;

@@ -1153,6 +1153,7 @@ export function merge<R extends Observable<unknown>[]>(
 	...observables: R
 ): CombineResult<R>;
 export function merge(...observables: Observable<unknown>[]) {
+	if (observables.length === 0) return EMPTY;
 	if (observables.length === 1) return observables[0];
 
 	return new Observable<unknown>(subs => {

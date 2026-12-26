@@ -1,8 +1,26 @@
 import { cold, expectLog } from './util.js';
-import { Observable, merge, of } from '../index.js';
+import { Observable, merge, of, toPromise } from '../index.js';
 import { spec } from '@cxl/spec';
 
 export default spec('merge', s => {
+	s.test('completes synchronously on each subscription without inputs', a => {
+		const result = merge(...[]);
+
+		for (let i = 0; i < 2; i++) {
+			const events: string[] = [];
+			result.subscribe({
+				next: () => events.push('next'),
+				error: () => events.push('error'),
+				complete: () => events.push('complete'),
+			});
+			a.equal(events.join(','), 'complete');
+		}
+	});
+
+	s.test('resolves to undefined without inputs', async a => {
+		a.equal(await toPromise(merge()), undefined);
+	});
+
 	s.test('should return itself when try to merge single observable', a => {
 		const e1 = of('a');
 		const result = merge(e1);

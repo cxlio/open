@@ -95,6 +95,42 @@ export default spec('glob', s => {
 		}
 	});
 
+	s.test('recursive directory alternatives match zero or more segments', a => {
+		for (const options of [undefined, { gitignore: true }]) {
+			const files = ['**/index.ts', '**/first.ts'];
+			for (const branches of [files, [...files].reverse()]) {
+				const pipe = branches.join('|');
+				for (const pattern of [
+					branches,
+					pipe,
+					`{${branches.join(',')}}`,
+					`(${pipe})`,
+				]) {
+					for (const dir of ['', '/', 'rx/', 'rx/test/']) {
+						isMatch(a, dir + 'first.ts', pattern, options);
+						isMatch(a, dir + 'index.ts', pattern, options);
+					}
+					isNotMatch(a, 'rx/.cache/first.ts', pattern, options);
+					isNotMatch(a, 'rx/test/first.ts.bak', pattern, options);
+				}
+			}
+
+			for (const scoped of [
+				'rx/{**/first.ts,**/index.ts}',
+				'rx/@(**/first.ts|**/index.ts)',
+			]) {
+				isMatch(a, 'rx/first.ts', scoped, options);
+				isMatch(a, 'rx/test/first.ts', scoped, options);
+				isNotMatch(a, 'rx//first.ts', scoped, options);
+				isNotMatch(a, 'other/test/first.ts', scoped, options);
+				isNotMatch(a, 'rx/.cache/first.ts', scoped, options);
+			}
+			const embedded = 'rx{a,**/first.ts}';
+			isMatch(a, 'rxlib/first.ts', embedded, options);
+			isNotMatch(a, 'rxlib/test/first.ts', embedded, options);
+		}
+	});
+
 	s.test('terminal globstars in alternatives respect directory boundaries', a => {
 		for (const options of [undefined, { gitignore: true }]) {
 			for (const pattern of ['{dist/**,lib/**}', '@(dist/**|lib/**)']) {

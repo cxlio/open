@@ -135,8 +135,23 @@ function globToRegexString(
 	}
 
 	let i = 0;
+	let branchStart = 0;
+	type Boundary = 'root' | 'segment' | 'embedded';
+	const groupBoundaries: Boundary[] = [];
+	let modifierIndex = -2;
+
+	function currentBoundary(start = i): Boundary {
+		if (glob[start - 1] === '/') return 'segment';
+		return start === branchStart ? groupBoundaries.at(-1) ?? 'root' : 'embedded';
+	}
+
+	function openGroup() {
+		groupBoundaries.push(currentBoundary(modifierIndex === i - 1 ? i - 1 : i));
+		branchStart = i + 1;
+	}
 
 	function parsePunctuation(c: string, la: string | undefined) {
+		if (la === '(' && '@+?*!'.includes(c)) modifierIndex = i;
 		switch (c) {
 			case '.':
 				if (inGroup && la === '.') {
@@ -236,11 +251,13 @@ function globToRegexString(
 		switch (c) {
 			case '(':
 				matchParens(i);
+				if (inParens) openGroup();
 				return true;
 			case ')':
 				if (inParens) {
 					const mod = parensMod.pop() ?? '';
 					inParens--;
+					groupBoundaries.pop();
 					if (typeof mod === 'number') {
 						const sep = isEndOfPath(i) ? '(?:/|$)' : '';
 						const wildcard = lastSeparator >= mod ? '.*' : '[^/]*';
@@ -267,6 +284,7 @@ function globToRegexString(
 						(glob[a] === '.' && glob[a + 1] === '.')
 					) {
 						inGroup++;
+						openGroup();
 						found = true;
 						reStr += '(?:';
 						break;
@@ -280,6 +298,7 @@ function globToRegexString(
 			case '}':
 				if (inGroup) {
 					inGroup--;
+					groupBoundaries.pop();
 					reStr += ')';
 					if (la === '+') {
 						reStr += '+';
@@ -298,12 +317,15 @@ function globToRegexString(
 	function parseSeparator(c: string, la: string | undefined) {
 		switch (c) {
 			case '|':
+				branchStart = i + 1;
 				if (!inGroup && !inParens) hasTopLevelAlternation = true;
 				reStr += gitignore && glob[i - 1] === '/' ? '?|' : '|';
 				return true;
 			case ',':
-				if (inGroup) reStr += '|';
-				else {
+				if (inGroup) {
+					branchStart = i + 1;
+					reStr += '|';
+				} else {
 					reStr += '\\' + c;
 					isStartOfPath = false;
 				}
@@ -343,6 +365,24 @@ function globToRegexString(
 		);
 	}
 
+	function parseDoubleStar(directStart: boolean) {
+		const next = glob[i + 2];
+		const boundary = currentBoundary();
+		if (!i || (next === '/' && boundary === 'root')) reStr += '/?';
+		if (next === '/' && boundary !== 'embedded') {
+			reStr += glob[i + 3] ? '(?:[^/.][^/]*(?:/|$))*' : '(?:[^/.][^/]*/)*';
+			i += 2;
+		} else if (!next && directStart) {
+			reStr += terminalGlobstar;
+			i += 2;
+		} else {
+			reStr += directStart
+				? `(?:[^./][^/]*)${next ? '?(?:/$)?' : '/?'}`
+				: `[^/]*${next ? '(?:/$)?' : '/?'}`;
+			i++;
+		}
+	}
+
 	function parseStar(la: string | undefined) {
 		if (inQuotes) {
 			reStr += '\\*';
@@ -350,32 +390,15 @@ function globToRegexString(
 			return;
 		}
 		if (la === '(') return;
-		if (la === '*') {
-			if (!glob[i - 1]) reStr += '/?';
-			if (
-				(glob[i + 2] === '/' || !glob[i + 2]) &&
-				(glob[i - 1] === '/' || !glob[i - 1])
-			) {
-				if (glob[i + 3]) reStr += '(?:[^/.][^/]*(?:/|$))*';
-				else if (!glob[i + 2]) reStr += terminalGlobstar;
-				else reStr += '(?:[^/.][^/]*/)*';
-				i += 2;
-				return;
-			}
-			reStr +=
-				glob[i - 1] === '/' || !glob[i - 1]
-					? `(?:[^./][^/]*)${glob[i + 2] ? '?(?:/$)?' : '/?'}`
-					: `[^/]*${glob[i + 2] ? '(?:/$)?' : '/?'}`;
-			i++;
-			return;
-		}
+		const directStart = glob[i - 1] === '/' || !glob[i - 1];
+		if (la === '*') return parseDoubleStar(directStart);
 		const segmentStar = segmentChar + '*';
 		if (la === '/') {
 			reStr += segmentStar + '/';
 			i++;
 			return;
 		}
-		if (glob[i - 1] === '/' || !glob[i - 1])
+		if (directStart)
 			reStr +=
 				la === '.'
 					? '(?:[^./][^/]*)(?:/$)?'

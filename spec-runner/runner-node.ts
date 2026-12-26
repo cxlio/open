@@ -1,5 +1,5 @@
 import { resolve, dirname, isAbsolute, relative, sep } from 'path';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 import * as inspector from 'inspector';
 
 import type {
@@ -105,7 +105,7 @@ export default async function runNode(app: SpecRunner) {
 			process.stderr.write = ignoreOutput;
 		}
 		try {
-			const module: { default: Test } = await import(suitePath);
+			const module: { default: Test } = await import(pathToFileURL(suitePath).href);
 			const suite = module.default;
 			return await suite.run(app.grep).then(() => suite);
 		} finally {

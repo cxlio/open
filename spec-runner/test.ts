@@ -1534,6 +1534,42 @@ await run({
 		}
 	});
 
+	for (const delimiter of process.platform === 'win32' ? ['#'] : ['#', '?'])
+		s.test('Node CLI literal ' + delimiter + ' entry', async a => {
+			const dir = await mkdtemp(join(import.meta.dirname, 'node-cli-'));
+			const prefix = 'passing suite.js';
+			const entry = prefix + delimiter + 'literal.js';
+			const marker = join(dir, 'prefix-loaded');
+			try {
+				await writeFile(join(dir, prefix), `import { spec } from '@cxl/spec';
+import { writeFileSync } from 'node:fs';
+writeFileSync('prefix-loaded', '');
+export default spec('prefix', s => s.ok(true));`);
+				for (const flags of [[], ['--ignoreCoverage']]) {
+					const cli = () => runFailingCli(
+						['--node', ...flags, entry], [], process.env, 5000, dir,
+					);
+					const missing = await cli();
+					a.equal(missing.code, 1);
+					a.ok(missing.stderr.includes('Cannot find module'), missing.stderr);
+					a.equal(existsSync(marker), false);
+
+					await writeFile(join(dir, entry), `import { spec } from '@cxl/spec';
+export default spec('literal', s => s.ok(false, 'literal failure'));`);
+					const failed = await cli();
+					a.equal(failed.code, 1, failed.stderr);
+					const report: Report = JSON.parse(await readFile(join(dir, 'test-report.json'), 'utf8'));
+					a.equal(report.summary.failureCount, 1);
+					a.equal(report.testReport.name, 'literal');
+					a.equal(existsSync(marker), false);
+					await rm(join(dir, entry));
+					await rm(join(dir, 'test-report.json'));
+				}
+			} finally {
+				await rm(dir, { recursive: true, force: true });
+			}
+		});
+
 	s.test('Node CLI entries', async a => {
 		const dir = await mkdtemp(join(import.meta.dirname, 'node-cli-'));
 		const cli = (...args: string[]) => runFailingCli(

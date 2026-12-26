@@ -511,6 +511,30 @@ export default spec('glob', s => {
 		}
 	});
 
+	s.test('? alternatives exclude implicit dotfiles', a => {
+		for (const options of [undefined, { gitignore: true }]) {
+			for (const pattern of [
+				['README', '?env'],
+				'README|?env',
+				'?env|README',
+				'{README,?env}',
+				'{?env,README}',
+				'(README|?env)',
+				'(?env|README)',
+			]) {
+				isMatch(a, 'README', pattern, options);
+				isMatch(a, 'xenv', pattern, options);
+				isNotMatch(a, '.env', pattern, options);
+				isNotMatch(a, 'env', pattern, options);
+				isNotMatch(a, 'xxenv', pattern, options);
+			}
+			isNotMatch(a, 'src/.env', 'src/{README,?env}', options);
+			isMatch(a, 'src/xenv', 'src/{README,?env}', options);
+			isMatch(a, '.env', '{README,.env}', options);
+			isMatch(a, 'file.txt', 'file{a,?}txt', options);
+		}
+	});
+
 	s.test('dot files', a => {
 		a.test(
 			'should not match dotfiles when a leading dot is not defined in a path segment',

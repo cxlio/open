@@ -196,6 +196,8 @@ function globToRegexString(
 		}
 	}
 
+	const segmentChar = '(?!(?<=^|/)[.])[^/]';
+
 	function parseModifier(c: string, la: string | undefined) {
 		switch (c) {
 			case '+':
@@ -220,7 +222,8 @@ function globToRegexString(
 				return true;
 			case '?':
 				if (la !== '(') {
-					reStr += !glob[i - 1] || glob[i - 1] === '/' ? '[^/.]' : '[^/]';
+					if (!glob[i - 1] || glob[i - 1] === '/') reStr += '[^/.]';
+					else reStr += startsAlternative() ? segmentChar : '[^/]';
 					isStartOfPath = false;
 				}
 				return true;
@@ -366,7 +369,7 @@ function globToRegexString(
 			i++;
 			return;
 		}
-		const segmentStar = '(?!(?<=^|/)[.])[^/]*';
+		const segmentStar = segmentChar + '*';
 		if (la === '/') {
 			reStr += segmentStar + '/';
 			i++;

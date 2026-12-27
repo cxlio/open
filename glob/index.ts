@@ -149,7 +149,7 @@ function globToRegexString(
 		separatorStart: number;
 	}[] = [];
 	type Replacement = { start: number; end: number; replacement: string };
-	const optionalSeparators: Replacement[] = [];
+	const directorySeparators: Replacement[] = [];
 	let directoryEnd = -2;
 	const pendingStars: Replacement[] = [];
 	let modifierIndex = -2;
@@ -166,19 +166,36 @@ function globToRegexString(
 			boundary: currentBoundary(modifierIndex === i - 1 ? i - 1 : i),
 			pending: pendingStars.length,
 			directories: true,
-			separatorStart: optionalSeparators.length,
+			separatorStart: directorySeparators.length,
 		});
 		branchStart = i + 1;
 	}
 
-	function endsDirectory() {
-		return glob[i - 1] === '/' || directoryEnd === i - 1;
+	function recordDirectoryEnd() {
+		if (glob[i - 1] !== '/') return directoryEnd === i - 1;
+		const end = reStr.length;
+		const optional = gitignore && glob[i] === '|';
+		if (reStr.endsWith('/')) {
+			let escapes = 0;
+			while (reStr[end - 2 - escapes] === '\\') escapes++;
+			directorySeparators.push({
+				start: end - 1 - (escapes % 2),
+				end: optional ? end + 1 : end,
+				replacement: '/',
+			});
+		} else if (optional)
+			directorySeparators.push({ start: end, end: end + 1, replacement: '' });
+		return true;
 	}
 
 	function nextBranch() {
 		const group = groupBoundaries.at(-1);
-		if (group && !endsDirectory()) group.directories = false;
+		if (group && !recordDirectoryEnd()) group.directories = false;
 		branchStart = i + 1;
+	}
+
+	function endsGlobstarSegment(after: string | undefined) {
+		return after === '/' || !after || endsAlternative(after);
 	}
 
 	function closeGroup(next: string | undefined, required = true) {
@@ -187,13 +204,18 @@ function globToRegexString(
 		if (!group) return;
 		const continued = next && !endsAlternative(next);
 		if (continued) pendingStars.length = group.pending;
-		if (required && group.directories && endsDirectory()) {
+		if (required && group.directories && recordDirectoryEnd()) {
 			directoryEnd = i;
 			if (!continued) return;
-			if (glob.startsWith('**/', i + 1) && optionalSeparators.length > group.separatorStart)
-				reStr = applyReplacements(optionalSeparators.slice(group.separatorStart));
+			const after = glob[i + 3];
+			if (glob.startsWith('**', i + 1) && endsGlobstarSegment(after)) {
+				const separators = directorySeparators.slice(group.separatorStart);
+				for (const separator of separators)
+					if (separator.replacement && after !== '/') separator.replacement = '(?:/|$)';
+				reStr = applyReplacements(separators);
+			}
 		}
-		optionalSeparators.length = group.separatorStart;
+		directorySeparators.length = group.separatorStart;
 	}
 
 	function parsePunctuation(c: string, la: string | undefined) {
@@ -366,12 +388,7 @@ function globToRegexString(
 			case '|':
 				nextBranch();
 				if (!inGroup && !inParens) hasTopLevelAlternation = true;
-				if (gitignore && glob[i - 1] === '/') {
-					const start = reStr.length;
-					if (groupBoundaries.length)
-						optionalSeparators.push({ start, end: start + 1, replacement: '' });
-					reStr += '?';
-				}
+				if (gitignore && glob[i - 1] === '/') reStr += '?';
 				reStr += '|';
 				return true;
 			case ',':
@@ -426,7 +443,7 @@ function globToRegexString(
 
 	function parseDoubleStar() {
 		const next = glob[i + 2];
-		const boundary = next === '/' && directoryEnd === i - 1
+		const boundary = directoryEnd === i - 1 && endsGlobstarSegment(next)
 			? 'segment'
 			: currentBoundary();
 		const root = boundary === 'root';

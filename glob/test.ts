@@ -194,8 +194,10 @@ export default spec('glob', s => {
 	s.test('recursive globstars after directory groups match like arrays', a => {
 		const roots = ['rx/', 'glob/'];
 		const paths = ['other/index.ts', 'rxlib/index.ts', 'globlib/index.ts'];
+		paths.push('rx', 'glob', 'rxlib.ts', 'globlib.ts');
 		for (const root of roots)
 			for (const file of [
+				'', '.cache', 'test/.hidden',
 				'index.ts',
 				'test/a.ts',
 				'test/unit/a.ts',
@@ -206,19 +208,23 @@ export default spec('glob', s => {
 				paths.push(root + file);
 
 		for (const options of [undefined, { gitignore: true }]) {
-			const expected = globToRegex(['rx/**/*.ts', 'glob/**/*.ts'], options);
-			for (const branches of [roots, [...roots].reverse()]) {
-				for (const pattern of [
-					`{${branches.join(',')}}**/*.ts`,
-					`@(${branches.join('|')})**/*.ts`,
-				]) {
-					const actual = globToRegex(pattern, options);
-					for (const path of paths)
-						a.ok(actual.test(path) === expected.test(path), `${pattern}: ${path}`);
+			for (const suffix of ['**/*.ts', '**']) {
+				const expected = globToRegex(roots.map(root => root + suffix), options);
+				for (const branches of [roots, [...roots].reverse()]) {
+					for (const pattern of [
+						`{${branches.join(',')}}${suffix}`,
+						`@(${branches.join('|')})${suffix}`,
+						String.raw`{rx\/,glob\/}${suffix}`,
+						String.raw`@(rx\/|glob\/)${suffix}`,
+					]) {
+						const actual = globToRegex(pattern, options);
+						for (const path of paths)
+							a.ok(actual.test(path) === expected.test(path), `${pattern}: ${path}`);
+					}
 				}
+				for (const prefix of ['{rx,glob/}', '{rx/,glob}', '?(rx/|glob/)'])
+					isNotMatch(a, 'rx/test/unit/a.ts', prefix + suffix, options);
 			}
-			for (const prefix of ['{rx,glob/}', '{rx/,glob}', '?(rx/|glob/)'])
-				isNotMatch(a, 'rx/test/unit/a.ts', prefix + '**/*.ts', options);
 		}
 	});
 

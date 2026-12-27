@@ -1180,6 +1180,20 @@ export default spec('glob', s => {
 		});
 	});
 
+	s.test('quoted plus signs match literally in groups and route names', a => {
+		const group = 'src/("a+b"|c)/*.ts';
+		const route = 'src/"(a)+"/x';
+		for (const options of [undefined, { gitignore: true }]) {
+			isMatch(a, 'src/a+b/main.ts', group, options);
+			isMatch(a, 'src/"a+b"/main.ts', group, options);
+			isMatch(a, 'src/c/main.ts', group, options);
+			isNotMatch(a, 'src/aaab/main.ts', group, options);
+			isMatch(a, 'src/(a)+/x', route, options);
+			isMatch(a, 'src/"(a)+"/x', route, options);
+			isNotMatch(a, 'src/(a)/x', route, options);
+		}
+	});
+
 	s.test('quoted question marks match literally', a => {
 		const quoted = 'docs/"FAQ?"/index.md';
 		const escaped = 'docs/FAQ\\?/index.md';

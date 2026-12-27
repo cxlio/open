@@ -489,6 +489,26 @@ export default spec('tgz', it => {
 		a.equal((await untar(entries))[0]?.lastModified.getTime(), -1000);
 	});
 
+	it.should('delete an inherited PAX mtime for only the next file', async a => {
+		const entries = timedEntries();
+		const local = paxTar('10 mtime=\n', 'x', entries.slice(1024));
+		const tar = paxTar('12 mtime=42\n', 'g',
+			new Uint8Array([...entries.subarray(0, 1024), ...local]));
+		for (const files of [
+			await untar(tar),
+			await untarStream(chunksOf(tar, 137)),
+			await tgz(chunksOf(tar, 137).pipeThrough(new CompressionStream('gzip'))),
+		]) {
+			a.equalValues(
+				files.map(f => [f.path, ...f.content]),
+				[['first/config.json', 97], ['second/config.json', 98], ['third/config.json', 99]],
+			);
+			a.equal(files[0]?.lastModified.getTime(), 42000);
+			a.ok(Number.isNaN(files[1]?.lastModified.getTime()));
+			a.equal(files[2]?.lastModified.getTime(), 42000);
+		}
+	});
+
 	it.should('retain, replace and clear global PAX mtime', async a => {
 		const entries = timedEntries();
 		const cleared = paxTar('10 mtime=\n', 'g', entries.slice(2048));

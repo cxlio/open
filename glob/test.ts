@@ -191,6 +191,37 @@ export default spec('glob', s => {
 		}
 	});
 
+	s.test('recursive globstars after directory groups match like arrays', a => {
+		const roots = ['rx/', 'glob/'];
+		const paths = ['other/index.ts', 'rxlib/index.ts', 'globlib/index.ts'];
+		for (const root of roots)
+			for (const file of [
+				'index.ts',
+				'test/a.ts',
+				'test/unit/a.ts',
+				'.cache/a.ts',
+				'test/.cache/a.ts',
+				'test/a.ts.bak',
+			])
+				paths.push(root + file);
+
+		for (const options of [undefined, { gitignore: true }]) {
+			const expected = globToRegex(['rx/**/*.ts', 'glob/**/*.ts'], options);
+			for (const branches of [roots, [...roots].reverse()]) {
+				for (const pattern of [
+					`{${branches.join(',')}}**/*.ts`,
+					`@(${branches.join('|')})**/*.ts`,
+				]) {
+					const actual = globToRegex(pattern, options);
+					for (const path of paths)
+						a.ok(actual.test(path) === expected.test(path), `${pattern}: ${path}`);
+				}
+			}
+			for (const prefix of ['{rx,glob/}', '{rx/,glob}', '?(rx/|glob/)'])
+				isNotMatch(a, 'rx/test/unit/a.ts', prefix + '**/*.ts', options);
+		}
+	});
+
 	s.test('directory-only globstar alternatives match like arrays', a => {
 		for (const branches of [['README', '**/'], ['**/', 'README']]) {
 			const expected = globToRegex(branches);

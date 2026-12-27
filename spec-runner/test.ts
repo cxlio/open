@@ -278,6 +278,43 @@ export default spec('nested', s => s.test('value', t => t.equal(value, 42)));`);
 		});
 	}
 
+	s.test('combine Node coverage across repeated imports', async a => {
+		async function collect(instance: string) {
+			const dir = await mkdtemp(join(import.meta.dirname, 'node-imports-'));
+			try {
+				const entryFile = join(dir, 'suite.js');
+				await writeFile(join(dir, 'lib.js'), `export function once() { return 1; }
+export function choose(value) { return value ? 1 : 2; }
+export function unused() { return 0; }`);
+				await writeFile(entryFile, `import { spec } from ${JSON.stringify(import.meta.resolve('@cxl/spec'))};
+import * as first from './lib.js?a';
+import * as second from './lib.js?b';
+export default spec('imports', s => s.test('calls', t => {
+	t.equal(${instance}.once(), 1);
+	t.equal(first.choose(true), 1);
+	t.equal(second.choose(false), 2);
+}));`);
+				const report = await run({
+					node: true,
+					entryFile,
+					reportPath: join(dir, 'report.json'),
+					sources: new Map(),
+					log: () => {},
+				});
+				a.ok(report.success);
+				a.equalValues(report.coverage?.map(file => file.url), ['lib.js']);
+				const functions = report.coverage?.[0]?.functionReports;
+				a.equalValues(functions?.filter(f => f.functionName === 'once').map(f => f.covered), [true]);
+				a.equal(functions?.find(f => f.functionName === 'choose')?.blockCoveragePct, 100);
+				a.equal(functions?.find(f => f.functionName === 'unused')?.covered, false);
+				return report.summary.coverage;
+			} finally {
+				await rm(dir, { recursive: true, force: true });
+			}
+		}
+		a.equalValues(await collect('first'), await collect('second'));
+	});
+
 	s.test('exclude nested Node suite from coverage', async a => {
 		const dir = await mkdtemp(join(import.meta.dirname, 'node-entry-'));
 		try {

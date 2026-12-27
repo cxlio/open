@@ -10,6 +10,7 @@ import type {
 } from '@cxl/spec';
 import type { SpecRunner } from './index.js';
 
+import { mergeScriptFunctions } from './coverage.js';
 import { generateReport } from './report.js';
 import { writeSpecificationDocument } from './specification-file.js';
 import { ProxyManager } from './runner-puppeteer.js';
@@ -51,25 +52,35 @@ async function recordCoverage(
 	await post(session, 'Profiler.stopPreciseCoverage');
 	await post(session, 'Profiler.disable');
 
-	return {
-		coverage: coverage.result.flatMap(n => {
-			if (!n.url || n.url.startsWith('node:')) return [];
-			if (n.url.startsWith('file:')) {
-				let path: string;
-				try {
-					path = fileURLToPath(n.url);
-				} catch {
-					return [];
-				}
-				const rel = relative(rootPath, path);
-				if (!rel || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel))
-					return [];
-				n.url = rel;
+	const files = new Map<string, inspector.Profiler.ScriptCoverage[]>();
+	const scripts = coverage.result.flatMap(n => {
+		if (!n.url || n.url.startsWith('node:')) return [];
+		if (n.url.startsWith('file:')) {
+			let path: string;
+			try {
+				path = fileURLToPath(n.url);
+			} catch {
+				return [];
 			}
-			return [n];
-		}),
-		result,
-	};
+			const rel = relative(rootPath, path);
+			if (!rel || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel))
+				return [];
+			n.url = rel;
+			const group = files.get(rel);
+			if (group) {
+				group.push(n);
+				return [];
+			}
+			files.set(rel, [n]);
+		}
+		return [n];
+	});
+	for (const group of files.values()) {
+		const first = group[0];
+		if (first && group.length > 1)
+			first.functions = mergeScriptFunctions(group);
+	}
+	return { coverage: scripts, result };
 }
 
 export default async function runNode(app: SpecRunner) {

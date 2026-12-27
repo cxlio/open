@@ -106,6 +106,59 @@ export default spec('tgz', it => {
 		return tar;
 	};
 
+	it.should('release the input after extraction without cancelling', async a => {
+		let cancelled = 0;
+		const stream = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(configTar('first'));
+				controller.close();
+			},
+			cancel() { cancelled++; },
+		});
+		const files = await untarStream(stream);
+		a.equalValues(files.map(f => [f.path, ...f.content]), [['first/config.json', 97]]);
+		a.equal(cancelled, 0);
+		a.equal(stream.locked, false);
+	});
+
+	it.should('release the input and preserve a read failure', async a => {
+		const failure = new Error('read failed');
+		const stream = new ReadableStream<Uint8Array>({
+			start(controller) { controller.error(failure); },
+		});
+		const error = await untarStream(stream).catch((e: unknown) => e);
+		a.ok(error === failure);
+		a.equal(stream.locked, false);
+	});
+
+	it.should('release the input after a truncated header at EOF', async a => {
+		const stream = chunksOf(Uint8Array.of(97), 1);
+		const error = await untarStream(stream).catch((e: unknown) => e);
+		a.ok(error instanceof Error && error.message === 'Truncated tar header');
+		a.equal(stream.locked, false);
+	});
+
+	for (const reject of [false, true]) {
+		it.should(`cancel malformed open input and preserve the parse error (cancel rejects: ${reject})`, async a => {
+			let cancelled = 0;
+			const stream = new ReadableStream<Uint8Array>({
+				start(controller) {
+					const header = new Uint8Array(512);
+					header[0] = 97;
+					controller.enqueue(header);
+				},
+				cancel() {
+					cancelled++;
+					if (reject) return Promise.reject(new Error('cancel failed'));
+				},
+			});
+			const error = await untarStream(stream).catch((e: unknown) => e);
+			a.ok(error instanceof Error && error.message === 'Invalid entry content size');
+			a.equal(cancelled, 1);
+			a.equal(stream.locked, false);
+		});
+	}
+
 	const paxTar = (
 		records: string,
 		type = 'x',

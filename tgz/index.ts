@@ -197,32 +197,39 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 	}
 
 	const reader = stream.getReader();
-	while (true) {
-		const { done, value } = await reader.read();
-		if (done) break;
-		let buffer = value;
-		if (pending) {
-			const needed = expected - pending;
-			if (buffer.length < needed) {
-				save(buffer);
-				continue;
+	try {
+		while (true) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			let buffer = value;
+			if (pending) {
+				const needed = expected - pending;
+				if (buffer.length < needed) {
+					save(buffer);
+					continue;
+				}
+				const joined = new Uint8Array(expected);
+				let offset = 0;
+				for (const fragment of fragments) {
+					const remaining = pending - offset;
+					const part = fragment.length > remaining
+						? fragment.subarray(0, remaining)
+						: fragment;
+					joined.set(part, offset);
+					offset += part.length;
+				}
+				joined.set(buffer.subarray(0, needed), pending);
+				fragments.length = pending = tailUsed = 0;
+				consume(joined, header && size === expected ? joined : undefined);
+				buffer = buffer.subarray(needed);
 			}
-			const joined = new Uint8Array(expected);
-			let offset = 0;
-			for (const fragment of fragments) {
-				const remaining = pending - offset;
-				const part = fragment.length > remaining
-					? fragment.subarray(0, remaining)
-					: fragment;
-				joined.set(part, offset);
-				offset += part.length;
-			}
-			joined.set(buffer.subarray(0, needed), pending);
-			fragments.length = pending = tailUsed = 0;
-			consume(joined, header && size === expected ? joined : undefined);
-			buffer = buffer.subarray(needed);
+			save(consume(buffer));
 		}
-		save(consume(buffer));
+	} catch (error) {
+		void reader.cancel(error).catch(() => undefined);
+		throw error;
+	} finally {
+		reader.releaseLock();
 	}
 	if (header === 'L') throw new Error('Truncated GNU long name');
 	if (header === 'K') throw new Error('Truncated GNU long link');

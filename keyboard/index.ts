@@ -236,7 +236,7 @@ export function handleKeyboard({
 			return;
 
 		const k = keyboardEventToString(ev, newLayout);
-		let t = Date.now();
+		const t = Date.now();
 		if (!k) return;
 
 		if (t - lastT < D) sequence.push(k);
@@ -248,7 +248,7 @@ export function handleKeyboard({
 			if (onKey(seq.join(' '), sequence, ev) !== false) {
 				ev.stopPropagation();
 				ev.preventDefault();
-				t = 0;
+				sequence = [];
 				break;
 			}
 			seq.shift();

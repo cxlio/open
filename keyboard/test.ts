@@ -246,6 +246,30 @@ export default spec('keyboard', s => {
 			});
 		}
 
+		for (const keys of ['ab', 'xab']) {
+			it.should(`reset after consuming a in ${keys} with infinite delay`, a => {
+				const element = a.element('div');
+				const calls: string[] = [];
+				let sequence: string[] = [];
+				a.afterAll(handleKeyboard({
+					element,
+					delay: Infinity,
+					onKey: (key, current) => {
+						calls.push(key);
+						sequence = current;
+						return key === 'a' || key === 'a b';
+					},
+				}));
+				for (const key of keys) {
+					const event = new KeyboardEvent('keydown', { key, cancelable: true });
+					element.dispatchEvent(event);
+					a.equal(event.defaultPrevented, key === 'a');
+				}
+				a.equal(calls.join(','), keys === 'ab' ? 'a,b' : 'x,x a,a,b');
+				a.equal(sequence.join(','), 'b');
+			});
+		}
+
 		it.should('pass the current event to every sequence suffix attempt', a => {
 			const element = a.element('div');
 			const first = new KeyboardEvent('keydown', { key: 'a' });

@@ -1,5 +1,5 @@
 import { expectLog } from './util.js';
-import { first, from, fromAsync, fromIterable, fromPromise, of, Signal, take, timer } from '../index.js';
+import { first, from, fromAsync, fromIterable, fromPromise, type Observable, of, Signal, take, timer } from '../index.js';
 import { spec } from '@cxl/spec';
 
 export default spec('from', s => {
@@ -20,6 +20,68 @@ export default spec('from', s => {
 			},
 		});
 	});
+	s.test('reads array-like values afresh on each subscription', a => {
+		let reads = 0;
+		const input: ArrayLike<string> = {
+			length: 2,
+			get 0() {
+				reads++;
+				return 'a';
+			},
+			1: 'b',
+		};
+		const source: Observable<string> = from(input);
+		a.equal(reads, 0);
+		expectLog(a, source, '(ab|)');
+		expectLog(a, source, '(ab|)');
+		a.equal(reads, 2);
+	});
+
+	s.test('completes an empty array-like input', a => {
+		expectLog(a, from({ length: 0 }), '|');
+	});
+
+	s.test('stops reading array-like indices after take(1)', a => {
+		let reads = 0;
+		const input = {
+			length: 2,
+			0: 'a',
+			get 1() {
+				reads++;
+				return 'b';
+			},
+		};
+		expectLog(a, from(input).pipe(take(1)), '(a|)');
+		a.equal(reads, 0);
+	});
+
+	s.test('checks for an iterator on each subscription', a => {
+		let reads = 0;
+		const input = {
+			length: 1,
+			0: 'a',
+			get [Symbol.iterator]() {
+				return reads++ ? () => ['b'].values() : undefined;
+			},
+		};
+		const source = from(input);
+		a.equal(reads, 0);
+		expectLog(a, source, '(a|)');
+		expectLog(a, source, '(b|)');
+		a.equal(reads, 2);
+	});
+
+	s.test('prefers iteration over indexed values', a => {
+		const input = {
+			length: 1,
+			0: 'a',
+			*[Symbol.iterator]() {
+				yield 'b';
+			},
+		};
+		expectLog(a, from(input), '(b|)');
+	});
+
 	s.test('should create an observable from a promise', a => {
 		const done = a.async();
 		let count = 0;

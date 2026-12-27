@@ -671,10 +671,20 @@ export function fromIterable<T>(input: Iterable<T>): Observable<T> {
 /**
  * Creates an Observable from an Array, an array-like object, a Promise, an iterable object, or an Observable-like object.
  */
-export function from<T>(input: ObservableInput<T>): Observable<T> {
+export function from<T>(input: ObservableInput<T> | ArrayLike<T>): Observable<T> {
 	if (input instanceof Observable) return input;
 	if (input instanceof Promise) return fromPromise(input);
-	return fromIterable(input);
+	if (typeof input === 'string') return fromIterable(input);
+	const source: Iterable<T> | (ArrayLike<T> & Partial<Iterable<T>>) = input;
+	return fromIterable<T>({
+		[Symbol.iterator]() {
+			const iterator = source[Symbol.iterator];
+			if (typeof iterator === 'function') return iterator.call(source);
+			if (!('length' in input))
+				throw new TypeError('input is not iterable');
+			return Array.prototype.values.call(input);
+		},
+	});
 }
 
 /**

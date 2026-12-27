@@ -70,6 +70,8 @@ function parsePax(data: Uint8Array, global?: { mtime?: Date }) {
 			if (record === 'mtime=') global.mtime = undefined;
 			else if (record.startsWith('mtime='))
 				global.mtime = paxTime(record.slice(6)) ?? global.mtime;
+		} else if (record.startsWith('GNU.sparse.')) {
+			throw new Error('Unsupported GNU PAX sparse file');
 		} else if (record.startsWith('path=')) path = record.slice(5);
 		else if (record.startsWith('mtime=')) lastModified = paxTime(record.slice(6));
 		else if (record.startsWith('size=')) {

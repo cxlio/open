@@ -292,6 +292,35 @@ export default spec('tgz', it => {
 		['tgz', (tar: Uint8Array) =>
 			tgz(chunksOf(tar, 137).pipeThrough(new CompressionStream('gzip')))],
 	] as const) {
+		for (const [version, records] of [
+			['0.0', '22 GNU.sparse.size=10\n26 GNU.sparse.numblocks=1\n23 GNU.sparse.offset=9\n25 GNU.sparse.numbytes=1\n'],
+			['0.1', '22 GNU.sparse.size=10\n26 GNU.sparse.numblocks=1\n21 GNU.sparse.name=3\n22 GNU.sparse.map=9,1\n'],
+			['1.0', '22 GNU.sparse.major=1\n22 GNU.sparse.minor=0\n21 GNU.sparse.name=3\n26 GNU.sparse.realsize=10\n'],
+		] as const) {
+			it.should(`reject GNU PAX sparse ${version} with ${name}`, async a => {
+				const entry = namedTar(version === '0.0' ? '3' : './GNUSparseFile.1/3');
+				if (version === '1.0') {
+					entry.set(encoder.encode('00000001001'), 124);
+					entry.set(encoder.encode('1\n9\n1\n'), 512);
+					entry[1024] = 97;
+				}
+				const sparse = paxTar(records, 'x', entry);
+				const tar = new Uint8Array(1024 + sparse.length);
+				tar.set(namedTar('before').subarray(0, 1024));
+				tar.set(sparse, 1024);
+				const error = await extract(tar).catch((e: unknown) => e);
+				a.ok(error instanceof Error && /unsupported.*sparse/i.test(error.message));
+			});
+		}
+
+		it.should(`preserve ordinary PAX entries resembling sparse files with ${name}`, async a => {
+			const path = './GNUSparseFile.1/3';
+			const tar = paxTar('19 VENDOR.sparse=1\n12 mtime=42\n', 'x', namedTar(path));
+			const files = await extract(tar);
+			a.equalValues(files.map(f => [f.path, f.lastModified.getTime(), ...f.content]),
+				[[path, 42000, 97]]);
+		});
+
 		it.should(`extract embedded dots with ${name}`, async a => {
 			const path = 'reports/2025..2026.md';
 			const long = 'a'.repeat(110) + '..txt';

@@ -102,6 +102,13 @@ function compileAlternatives(branches: string[], options: Options, negate: boole
 	return `(?:${parts.join('|')})`;
 }
 
+function isBareLiteral(glob: string) {
+	return (
+		/^(?:[^/\\*?[(|{"]|\\[^/a-zA-Z0-9])*$/.test(glob) ||
+		/^"(?:[^/\\"]|\\[^/a-zA-Z0-9])+"$/.test(glob)
+	);
+}
+
 function compilePositive(pattern: string, options: Options, negate: boolean): string {
 	const { matchBase, gitignore } = options;
 	const anchoredToRoot = gitignore && pattern.startsWith('/');
@@ -684,7 +691,7 @@ function compilePositive(pattern: string, options: Options, negate: boolean): st
 			: '(?:^|/)'
 		: '^';
 
-	const bareLiteral = gitignore && /^(?:[^/\\*?[(|{"]|\\[^/a-zA-Z0-9])*$/.test(glob);
+	const bareLiteral = gitignore && isBareLiteral(glob);
 	const suffix = dirOnly || bareLiteral ? '(?:/[\\s\\S]*)?$' : '/?$';
 
 	return `${prefix}${groupAlternatives()}${suffix}`;

@@ -583,6 +583,25 @@ export default spec('glob', s => {
 		isNotMatch(a, 'rx/dist/a', 'dist');
 	});
 
+	s.test('quoted gitignore names match whole ancestor components', a => {
+		const options = { gitignore: true };
+		const drafts = '"[drafts]"';
+		isMatch(a, '[drafts]', drafts, options);
+		isMatch(a, 'pkg/[drafts]/a.md', drafts, options);
+		isMatch(a, 'pkg/"[drafts]"/a.md', drafts, options);
+		isNotMatch(a, 'pkg/d/a.md', drafts, options);
+		isNotMatch(a, 'pkg/[drafts]-old/a.md', drafts, options);
+		isMatch(a, 'dist/a.js', '/"dist"', options);
+		isNotMatch(a, 'pkg/dist/a.js', '/"dist"', options);
+		isNotMatch(a, 'pkg/dist/a.js', '!"dist"', options);
+		isMatch(a, 'pkg/dist-old/a.js', '!"dist"', options);
+		isNotMatch(a, 'app/dist/a.js', '"dist"*', options);
+		isNotMatch(a, 'app/dist/a.js', 'app/"dist"', options);
+		isNotMatch(a, 'app/dist/a.js', '"dist"', { matchBase: true });
+		isNotMatch(a, 'app/dist/a.js', '"dist', options);
+		isNotMatch(a, 'app/""/a.js', '""', options);
+	});
+
 	s.test('gitignore wildcards and internal slashes still match full endings', a => {
 		const options = { gitignore: true };
 		isMatch(a, 'rx/a.log', '*.log', options);

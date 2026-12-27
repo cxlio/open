@@ -1,5 +1,15 @@
 import { cold, expectLog, logEvents, replaceValues } from './util.js';
-import { be, concat, defer, observable, of, subject, timer } from '../index.js';
+import {
+	be,
+	concat,
+	defer,
+	type Observable,
+	observable,
+	of,
+	subject,
+	switchMap,
+	timer,
+} from '../index.js';
 import { spec } from '@cxl/spec';
 
 export default spec('switchMap', it => {
@@ -195,6 +205,24 @@ export default spec('switchMap', it => {
 		pending.reject(new Error('stale'));
 		await timer(0);
 		a.equalValues(events, ['latest', 'complete']);
+	});
+
+	it.should('check the source independently of the projected type', async a => {
+		const format = (n: number) => of(n.toFixed());
+		const mixed = (n: number) => (n > 0 ? of('yes') : Promise.resolve(false));
+		const source = of(42);
+		const formatted = source.pipe(switchMap(format)) satisfies Observable<string>;
+		const result = source.pipe(switchMap(mixed)) satisfies Observable<string | boolean>;
+
+		a.equal(await formatted, '42');
+		a.equal(await result, 'yes');
+		a.equal(await source.switchMap(format), '42');
+		a.equal(await source.pipe(switchMap((n: number) => Promise.resolve(n))), 42);
+
+		// @ts-expect-error String sources cannot feed number projections
+		of('wrong').pipe(switchMap(format));
+		// @ts-expect-error Mixed projections also require a number source
+		of('wrong').pipe(switchMap(mixed));
 	});
 
 	it.should('ignore a superseded promise rejection', async a => {

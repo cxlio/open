@@ -855,10 +855,10 @@ function discardInput(input: ObservableInput<unknown>): undefined {
  */
 export function switchMap<T, T2>(
 	project: (val: T) => Observable<T2>,
-): Operator<T2>;
+): Operator<T, T2>;
 export function switchMap<T, T2, T3>(
 	project: (val: T) => Observable<T2> | Promise<T3>,
-): Operator<T2 | T3>;
+): Operator<T, T2 | T3>;
 export function switchMap<T, T2>(
 	project: (val: T) => Promise<T2>,
 ): Operator<T, T2>;

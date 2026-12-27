@@ -751,6 +751,21 @@ export default spec('glob', s => {
 		isMatch(a, 'node_modules', '(dist/|node_modules)', options);
 	});
 
+	s.test('gitignore matches escaped letters and digits literally in classes', a => {
+		const options = { gitignore: true };
+		isMatch(a, 'glob/test.ts', 'glob/[\\t]est.ts', options);
+		isMatch(a, 'spec/a11y.ts', 'spec/a[\\1]1y.ts', options);
+		isMatch(a, 'glob/west.ts', 'glob/[\\w]est.ts', options);
+		isNotMatch(a, 'glob/test.ts', 'glob/[\\w]est.ts', options);
+		isNotMatch(a, 'report-d.csv', 'report-[!\\d].csv', options);
+		isMatch(a, 'report-5.csv', 'report-[!\\d].csv', options);
+		isMatch(a, 'report-5.csv', 'report-[\\d].csv');
+		isMatch(a, 'rx/DD.ts', 'rx/[\\D]+.ts', options);
+		isNotMatch(a, 'rx/index.ts', 'rx/[\\D]+.ts', options);
+		isMatch(a, 'x-', 'x[\\t\\-]', options);
+		isMatch(a, 'x\\', 'x[\\\\d]', options);
+	});
+
 	s.test('gitignore treats a leading ! in a character class as negation', a => {
 		const options = { gitignore: true };
 		for (const pattern of ['rx/[!t]*.ts', 'rx/[^t]*.ts']) {
@@ -767,7 +782,7 @@ export default spec('glob', s => {
 
 	s.test('repeated positive classes require an explicit slash to cross segments', a => {
 		for (const options of [undefined, { gitignore: true }]) {
-			const files = 'rx/[\\D]+.ts';
+			const files = options ? 'rx/[!0-9]+.ts' : 'rx/[\\D]+.ts';
 			isMatch(a, 'rx/index.ts', files, options);
 			isMatch(a, 'rx/test.ts', files, options);
 			isNotMatch(a, 'rx/test/concat.ts', files, options);

@@ -167,7 +167,12 @@ function compilePositive(
 			return [end, '(?!)'] as const;
 
 		const literal = glob[start] === ']' ? '\\' : '';
-		const result = `[${negated ? '^' : ''}${literal}${glob.slice(start, end + 1)}`;
+		let members = glob.slice(start, end + 1);
+		if (gitignore)
+			members = members.replace(/\\[\\a-zA-Z0-9]/g, pair =>
+				pair[1] === '\\' ? pair : pair.slice(1),
+			);
+		const result = `[${negated ? '^' : ''}${literal}${members}`;
 		const repeated = glob[end + 1] === '+';
 		if (repeated && slash === -1)
 			return [end + 1, `${reStr}(?:(?!/)${result})+`] as const;

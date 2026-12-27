@@ -118,7 +118,7 @@ function compileAlternatives(
 
 function isBareLiteral(glob: string, hasRange: boolean) {
 	if (hasRange) return false;
-	return /^(?:[^/\\*?[(|{"]|\\[^/0-9]|"(?:[^/\\"]|\\[^/0-9])+")*$/.test(glob);
+	return /^(?:[^/\\*?[(|{"]|\\[^/]|"(?:[^/\\"]|\\[^/])+")*$/.test(glob);
 }
 
 function compilePositive(
@@ -383,7 +383,7 @@ function compilePositive(
 				isStartOfPath = false;
 				return true;
 			case '\\':
-				reStr += gitignore && la && /[a-zA-Z]/.test(la) ? la : `\\${la}`;
+				reStr += gitignore && la && /[a-zA-Z0-9]/.test(la) ? la : `\\${la}`;
 				i++;
 				isStartOfPath = false;
 				return true;

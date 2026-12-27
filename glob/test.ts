@@ -856,6 +856,28 @@ export default spec('glob', s => {
 		isNotMatch(a, 'report-d.csv', report);
 	});
 
+	s.test('gitignore treats escaped digits as literals', a => {
+		const options = { gitignore: true };
+		isMatch(a, 'spec/a11y.ts', 'a\\11y.ts', options);
+		isNotMatch(a, 'spec/a21y.ts', 'a\\11y.ts', options);
+		isMatch(a, 'build/license-GPL-3.0.md', 'license-GPL-\\3.0.md', options);
+		isNotMatch(a, 'build/license-GPL-2.0.md', 'license-GPL-\\3.0.md', options);
+		isMatch(a, 'release-2026/file', 'release-\\2026/', options);
+		isMatch(a, 'v0', 'v\\0', options);
+		for (const prefix of ['', 'pkg/']) {
+			for (const path of ['v1', 'v1/file']) {
+				isMatch(a, prefix + path, 'v\\1', options);
+				isNotMatch(a, prefix + path, '!v\\1', options);
+			}
+			for (const path of ['v10/file', 'v\x01']) {
+				isNotMatch(a, prefix + path, 'v\\1', options);
+				isMatch(a, prefix + path, '!v\\1', options);
+			}
+		}
+		isNotMatch(a, 'v1', 'v\\1');
+		isMatch(a, 'v\x01', 'v\\1');
+	});
+
 	s.test('gitignore matches descendants of escaped literal names', a => {
 		const options = { gitignore: true };
 		for (const [pattern, name] of [

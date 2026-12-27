@@ -670,6 +670,36 @@ export default spec('tgz', it => {
 		entry.set(encoder.encode(sum.toString(8).padStart(6, '0') + '\0 '), 148);
 	};
 
+	it.should('reject malformed octal sizes even after a valid file', async a => {
+		for (const field of ['00000000018', '0000000001x', '-0000000001', '1\0x']) {
+			const tar = configTar('first', 'invalid');
+			const invalid = tar.subarray(1024);
+			invalid.fill(0, 124, 136);
+			invalid.set(encoder.encode(field), 124);
+			invalid.set(encoder.encode('abc'), 512);
+			checksum(invalid);
+			for (const input of [invalid, tar])
+				for (const extract of extractors(input)) {
+					const error = await extract().catch((e: unknown) => e);
+					a.ok(error instanceof Error && error.message === 'Invalid entry content size');
+				}
+		}
+	});
+
+	it.should('preserve padded octal sizes and the following member', async a => {
+		for (const size of [0, 3])
+			for (const field of [String(size).padStart(11, '0') + '\0', String(size).padStart(11) + ' ']) {
+				const tar = binaryTar(size);
+				tar.set(encoder.encode(field), 124);
+				checksum(tar);
+				for (const extract of extractors(tar))
+					a.equalValues(
+						(await extract()).map(f => [f.path, ...f.content]),
+						[['binary/config.json', ...tar.slice(512, 512 + size)], ['sentinel/config.json', 97]],
+					);
+			}
+	});
+
 	const gnuSizedTar = (size: number, declared = size) => {
 		const tar = binaryTar(size);
 		tar.fill(declared < 0 ? 0xff : 0, 124, 136);

@@ -138,9 +138,10 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 				throw new Error('Invalid entry content size');
 			return length;
 		}
-		const value = parseInt(string(buffer, 124, 12), 8);
-		if (isNaN(value)) throw new Error('Invalid entry content size');
-		return value;
+		const field = String.fromCharCode(...buffer.subarray(124, 136));
+		if (!/^ *[0-7]+[ \0]*$/.test(field))
+			throw new Error('Invalid entry content size');
+		return parseInt(field, 8);
 	}
 
 	function headerTime(buffer: Uint8Array) {

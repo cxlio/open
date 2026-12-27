@@ -7,6 +7,10 @@ export interface Output extends Header {
 	content: Uint8Array;
 }
 
+function isRegular(type: string) {
+	return type === '0' || type === '' || type === '7';
+}
+
 function isMetadata(type: string) {
 	return type === 'L' || type === 'K' || type === 'x' || type === 'g';
 }
@@ -104,7 +108,7 @@ export function untar(buffer: Uint8Array) {
 */
 export async function untarStream(stream: ReadableStream<Uint8Array>) {
 	const result: Output[] = [];
-	let header: Header | 'L' | 'K' | 'x' | 'g' | undefined;
+	let header: Header | 'D' | 'L' | 'K' | 'x' | 'g' | undefined;
 	let expected = 512;
 	let size = 0;
 	const fragments: Uint8Array[] = [];
@@ -168,7 +172,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 			let path = string(buffer, 0, 100);
 			if (path) {
 				const type = string(buffer, 156, 1);
-				const regular = type === '0' || type === '' || type === '7';
+				const regular = isRegular(type);
 				size = entrySize(buffer, regular);
 				if (longName) {
 					path = longName;
@@ -195,6 +199,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 					paxSize = undefined;
 					paxModified = undefined;
 					if (regular) header = { path, lastModified };
+					else if (type === 'D') header = type;
 				}
 				if (header) expected = pad512(size);
 			} else checkEnd(buffer);
@@ -205,6 +210,10 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 
 	function save(fragment: Uint8Array) {
 		if (!fragment.length) return;
+		if (header === 'D') {
+			expected -= fragment.length;
+			return;
+		}
 		const tail = fragments[fragments.length - 1];
 		if (tail && tailUsed < tail.length) {
 			const count = Math.min(fragment.length, tail.length - tailUsed);
@@ -257,6 +266,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 	} finally {
 		reader.releaseLock();
 	}
+	if (header === 'D') throw new Error('Truncated GNU directory');
 	if (header === 'L') throw new Error('Truncated GNU long name');
 	if (header === 'K') throw new Error('Truncated GNU long link');
 	if (header === 'x' || header === 'g') throw new Error('Truncated PAX header');

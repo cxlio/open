@@ -525,6 +525,35 @@ export default spec('tgz', it => {
 		() => tgz(chunksOf(tar, 137).pipeThrough(new CompressionStream('gzip'))),
 	];
 
+	const listing = 'Yfile.txt\0'.repeat(10) + '\0';
+
+	it.should('skip GNU incremental directories between regular files', async a => {
+		for (const data of [listing, listing.repeat(12), '']) {
+			const after = configTar('after');
+			after.set(encoder.encode('00000000012'), 136);
+			const directory = paxTar(data, 'D', after);
+			const local = paxTar('13 path=dir/\n11 mtime=5\n', 'x', directory);
+			const tar = new Uint8Array(1024 + local.length);
+			tar.set(configTar('before').subarray(0, 1024));
+			tar.set(local, 1024);
+			for (const extract of extractors(tar))
+				a.equalValues(
+					(await extract()).map(f => [f.path, f.lastModified.getTime(), ...f.content]),
+					[['before/config.json', 0, 97], ['after/config.json', 10000, 97]],
+				);
+		}
+	});
+
+	it.should('reject incomplete GNU directory listings and padding', async a => {
+		const tar = configTar('before');
+		tar.set(paxTar(listing, 'D', new Uint8Array()), 1024);
+		for (const length of [100, 511])
+			for (const extract of extractors(tar.subarray(0, 1536 + length))) {
+				const error = await extract().catch((e: unknown) => e);
+				a.ok(error instanceof Error && error.message === 'Truncated GNU directory');
+			}
+	});
+
 	const checksum = (entry: Uint8Array) => {
 		entry.fill(32, 148, 156);
 		const sum = entry.subarray(0, 512).reduce((n, byte) => n + byte, 0);

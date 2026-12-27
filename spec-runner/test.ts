@@ -2341,13 +2341,51 @@ export default spec('managed proxy fixture', async s => {
 				a.equal(totals?.functionCoveragePct, 100);
 				a.equal(totals?.blockCoveragePct, 100);
 			});
+
+			it.should('exclude expected node_modules using ' + separator, async a => {
+				const dependency = ['node_modules', 'pkg', 'index.js'].join(separator);
+				const nested = 'lib' + separator + dependency;
+				for (const observed of [dependency, nested]) {
+					const report = await generateReport(
+						suite,
+						[script('app.js', 1), script(observed, 1)],
+						{
+							entryFile: 'suite.js',
+							expectedCoverageFiles: [
+								script('app.js', 0),
+								script(dependency, 0),
+								script(nested, 0),
+							],
+						},
+					);
+					const totals = report.summary.coverage;
+					a.equal(report.coverage?.[0]?.url, 'app.js');
+					a.equal(totals?.fileTotal, 1);
+					a.equal(totals?.functionTotal, 1);
+					a.equal(totals?.blockCovered, 100);
+					a.equal(totals?.blockTotal, 100);
+				}
+			});
 		}
+
+		it.should('keep the allowlist when only node_modules is expected', async a => {
+			const report = await generateReport(suite, [script('app.js', 1)], {
+				expectedCoverageFiles: [script('node_modules/pkg/index.js', 0)],
+			});
+			a.equal(report.summary.coverage?.fileTotal, 0);
+		});
 
 		it.should('count directories named node_modules_backup', async a => {
 			const url = 'node_modules_backup/index.js';
 			const report = await generateReport(suite, [script(url, 1)]);
 			a.equal(report.coverage?.[0]?.url, url);
 			a.equal(report.summary.coverage?.fileTotal, 1);
+			const missing = await generateReport(suite, [], {
+				expectedCoverageFiles: [script(url, 0)],
+			});
+			a.equal(missing.coverage?.[0]?.url, url);
+			a.equal(missing.summary.coverage?.blockTotal, 100);
+			a.equal(missing.summary.coverage?.blockCovered, 0);
 		});
 
 		it.should('exclude test entry from coverage summary', async a => {

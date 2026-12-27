@@ -214,9 +214,11 @@ function generateCoverageReport(
 	}
 
 	const filtered = new Map<string, TestCoverage>();
-	const expected = options?.expectedCoverageFiles;
-	const paths = expected && expectedCoveragePaths(expected, suiteDirectory, root);
 	const ignoreRegex = /(?:^|\/)node_modules(?:\/|$)/;
+	const expected = options?.expectedCoverageFiles?.filter(
+		file => !ignoreRegex.test(normalizePath(file.url)),
+	);
+	const paths = expected && expectedCoveragePaths(expected, suiteDirectory, root);
 	for (const script of coverage) {
 		const url = script.url;
 		const normalized = normalizePath(url);

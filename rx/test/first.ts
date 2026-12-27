@@ -1,8 +1,12 @@
-import { cold, expectLog } from './util.js';
+import { cold, expectFinalValue, expectLog } from './util.js';
 import { EMPTY, EmptyError, Subject, type Subscriber, of, first } from '../index.js';
 import { spec } from '@cxl/spec';
 
 export default spec('first', a => {
+	a.should('finish when next errors the source', a =>
+		expectFinalValue(a, first(), [42]),
+	);
+
 	a.should('apply the limit to each successive subscription', a => {
 		const stream = of(1, 2, 3).pipe(first());
 		expectLog(a, stream, '(1|)');

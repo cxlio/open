@@ -1,8 +1,26 @@
-import { cold, expectLog } from './util.js';
+import { cold, expectFinalValue, expectLog } from './util.js';
 import { Subject, Subscriber, observable, of, take } from '../index.js';
 import { spec } from '@cxl/spec';
 
 export default spec('take', a => {
+	for (const n of [1, 2]) {
+		a.should(`finish when value ${n} errors the source at the limit`, a =>
+			expectFinalValue(a, take(n), n === 1 ? [42] : [1, 42]),
+		);
+	}
+
+	a.should('forward errors during the first of two values', a => {
+		const source = new Subject<number>();
+		const failure = new Error('early');
+		let error: unknown;
+		source.pipe(take(2)).subscribe({
+			next: () => source.error(failure),
+			error: err => (error = err),
+		});
+		source.next(1);
+		a.equal(error, failure);
+	});
+
 	a.should('apply the limit to each successive subscription', a => {
 		const stream = of(1, 2, 3).pipe(take(2));
 		expectLog(a, stream, '(12|)');

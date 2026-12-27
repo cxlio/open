@@ -1211,11 +1211,29 @@ export function filter<T>(fn: (val: T) => boolean): Operator<T, T> {
  */
 export function take<T>(howMany: number): Operator<T, T> {
 	if (howMany === 0) return () => EMPTY;
-	return operatorNext((subs: Subscriber<T>) => {
-		let remaining = howMany;
-		return (val: T) => {
-			if (remaining-- > 0 && !subs.closed) subs.next(val);
-			if (remaining <= 0 || subs.closed) subs.complete();
+	return limitValues<T>(howMany, false);
+}
+
+function limitValues<T>(count: number, requireValue: boolean): Operator<T> {
+	return operator<T>(subs => {
+		let remaining = count;
+		let done = false;
+		return {
+			next(value) {
+				if (done) return;
+				const emit = remaining-- > 0;
+				done = remaining <= 0;
+				if (emit) subs.next(value);
+				if (done) subs.complete();
+			},
+			error(error) {
+				if (!done) subs.error(error);
+			},
+			complete() {
+				if (done) return;
+				if (requireValue) subs.error(new EmptyError());
+				else subs.complete();
+			},
 		};
 	});
 }
@@ -1235,20 +1253,7 @@ export function takeWhile<T>(fn: (val: T) => boolean) {
  * Delivers an EmptyError to the Observer's error callback if the Observable completes before any next notification was sent
  */
 export function first<T>() {
-	return operator<T, T>(subs => {
-		let done = false;
-		return {
-			next(val: T) {
-				if (done) return;
-				done = true;
-				subs.next(val);
-				subs.complete();
-			},
-			complete() {
-				if (!done && !subs.closed) subs.error(new EmptyError());
-			},
-		};
-	});
+	return limitValues<T>(1, true);
 }
 
 /**

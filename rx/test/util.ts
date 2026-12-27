@@ -4,6 +4,10 @@ import {
 	of,
 	BehaviorSubject,
 	Subject,
+	type Operator,
+	type Subscriber,
+	tap,
+	toPromise,
 } from '../index.js';
 
 import type { TestApi } from '@cxl/spec';
@@ -218,4 +222,39 @@ export function expectSetupTermination(
 	}
 	a.equal(teardowns, 1);
 	a.equal(starts, 0);
+}
+
+export async function expectFinalValue(
+	a: TestApi,
+	limit: Operator<number>,
+	values: number[],
+) {
+	const source = new Subject<number>();
+	const events: unknown[] = [];
+	const errors: unknown[] = [];
+	let teardowns = 0;
+	const last = values.at(-1);
+	const sub = source.pipe(limit).subscribe({
+		next(value) {
+			events.push(value);
+			if (value === last) source.error('later');
+		},
+		error: error => events.push(error),
+		complete: () => events.push('done'),
+	}) as Subscriber<number>;
+	sub.signal.subscribe(() => teardowns++);
+	source.subscribe({ error: error => errors.push(error) });
+
+	for (const value of values) source.next(value);
+	a.equalValues(events, [...values, 'done']);
+	a.equalValues(errors, ['later']);
+	a.ok(sub.closed);
+	a.equal(teardowns, 1);
+
+	const other = new Subject<number>();
+	const result = toPromise(other.pipe(limit, tap(value => {
+		if (value === last) other.error('later');
+	})));
+	for (const value of values) other.next(value);
+	a.equal(await result, last);
 }

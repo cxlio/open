@@ -525,6 +525,63 @@ export default spec('tgz', it => {
 		() => tgz(chunksOf(tar, 137).pipeThrough(new CompressionStream('gzip'))),
 	];
 
+	const checksum = (entry: Uint8Array) => {
+		entry.fill(32, 148, 156);
+		const sum = entry.subarray(0, 512).reduce((n, byte) => n + byte, 0);
+		entry.set(encoder.encode(sum.toString(8).padStart(6, '0') + '\0 '), 148);
+	};
+
+	const gnuSizedTar = (size: number, declared = size) => {
+		const tar = binaryTar(size);
+		tar.fill(declared < 0 ? 0xff : 0, 124, 136);
+		if (declared >= 0) {
+			tar[124] = 0x80;
+			new DataView(tar.buffer).setBigUint64(128, BigInt(declared));
+		}
+		checksum(tar);
+		checksum(tar.subarray(512 + Math.ceil(size / 512) * 512));
+		return tar;
+	};
+
+	for (const size of [0, 513]) {
+		it.should(`extract a GNU base-256 size of ${size} before an octal member`, async a => {
+			const tar = gnuSizedTar(size);
+			const content = tar.slice(512, 512 + size);
+			for (const extract of extractors(tar))
+				a.equalValues(
+					(await extract()).map(f => [f.path, ...f.content]),
+					[['binary/config.json', ...content], ['sentinel/config.json', 97]],
+				);
+		});
+	}
+
+	it.should('override a GNU size with PAX for one member only', async a => {
+		const tar = paxTar('9 size=0\n', 'x', gnuSizedTar(0, 513));
+		checksum(tar);
+		for (const extract of extractors(tar))
+			a.equalValues(
+				(await extract()).map(f => [f.path, ...f.content]),
+				[['binary/config.json'], ['sentinel/config.json', 97]],
+			);
+	});
+
+	it.should('reject negative or unsafe GNU sizes including padding overflow', async a => {
+		for (const size of [-1, 2 ** 53, Number.MAX_SAFE_INTEGER])
+			for (const extract of extractors(gnuSizedTar(0, size).slice(0, 512))) {
+				const error = await extract().catch((e: unknown) => e);
+				a.ok(error instanceof Error && error.message === 'Invalid entry content size');
+			}
+	});
+
+	it.should('reject truncated GNU-sized content and padding', async a => {
+		const tar = gnuSizedTar(513);
+		for (const end of [1024, 1535])
+			for (const extract of extractors(tar.slice(0, end))) {
+				const error = await extract().catch((e: unknown) => e);
+				a.ok(error instanceof Error && error.message === 'Truncated file');
+			}
+	});
+
 	const contiguousTar = () =>
 		longNameTar(
 			'H4sIAAAAAAAC/+3VQQrCMBSE4XeUHiGxad95xEYUopEkIt7eWKELV26qQv5v84Zsshpmf0y5yLpMNTo33+r9VsOSrfY1q+mddCpfcM1lm+qX0qaDDyEKWpX9Lp6n/+m/2ue7WjdKZ+j/6m4xhYkaNMufLuX+8/1fsnWb4bX/yv4DAAAAAAAAAAAAAPCpBwoj51wAKAAA',

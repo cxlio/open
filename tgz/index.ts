@@ -122,6 +122,13 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 
 	function entrySize(buffer: Uint8Array, regular: boolean) {
 		if (regular && paxSize !== undefined) return paxSize;
+		if (buffer[124] === 0x80) {
+			let length = 0;
+			for (const byte of buffer.subarray(125, 136)) length = length * 256 + byte;
+			if (!Number.isSafeInteger(length) || !Number.isSafeInteger(pad512(length)))
+				throw new Error('Invalid entry content size');
+			return length;
+		}
 		const value = parseInt(string(buffer, 124, 12), 8);
 		if (isNaN(value)) throw new Error('Invalid entry content size');
 		return value;

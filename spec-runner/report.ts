@@ -160,12 +160,16 @@ function normalizePath(path: string) {
 	return path.replace(/\\/g, '/').replace(/^\.\//, '');
 }
 
-function coverageAlias(options?: ReportOptions) {
-	if (options?.coverageRoot === undefined)
+function inferredCoverageRoot(directory: string) {
+	const dist = directory.match(/^(.*\/)?dist\/[^/]+(?:\/|$)/);
+	if (dist) return dist[1] ?? '.';
+}
+
+function coverageAlias(directory: string, root?: string) {
+	if (root === undefined)
 		return (path: string) => path.match(/^\/dist\/[^/]+\/(.+)$/)?.[1];
 
-	const directory = dirname(normalizePath(options.entryFile ?? '.'));
-	const suite = normalizePath(relative(options.coverageRoot, directory));
+	const suite = normalizePath(relative(root, directory));
 	const prefix = suite ? '/' + suite + '/' : '/';
 	return (path: string) => {
 		if (!path.startsWith('/')) return prefix + path;
@@ -173,8 +177,8 @@ function coverageAlias(options?: ReportOptions) {
 	};
 }
 
-function expectedCoveragePaths(files: TestCoverage[], options?: ReportOptions) {
-	const aliasFor = coverageAlias(options);
+function expectedCoveragePaths(files: TestCoverage[], directory: string, root?: string) {
+	const aliasFor = coverageAlias(directory, root);
 	const paths = new Map<string, string | undefined>();
 	for (const file of files) {
 		const key = normalizePath(file.url);
@@ -194,7 +198,7 @@ function generateCoverageReport(
 	options?: ReportOptions,
 ) {
 	const suiteDirectory = dirname(normalizePath(options?.entryFile ?? '.'));
-	const root = options?.coverageRoot ?? suiteDirectory;
+	const root = options?.coverageRoot ?? inferredCoverageRoot(suiteDirectory);
 	const entries = new Set(
 		[options?.entryFile, ...(options?.additionalEntries ?? [])]
 			.filter((entry): entry is string => !!entry)
@@ -205,13 +209,13 @@ function generateCoverageReport(
 		const path = normalizePath(url);
 		return /^test(?:-.+)?\.js$/.test(basename(path)) ||
 			entries.has(path.startsWith('/')
-				? resolve(root, path.slice(1))
+				? resolve(root ?? suiteDirectory, path.slice(1))
 				: resolve(suiteDirectory, path));
 	}
 
 	const filtered = new Map<string, TestCoverage>();
 	const expected = options?.expectedCoverageFiles;
-	const paths = expected && expectedCoveragePaths(expected, options);
+	const paths = expected && expectedCoveragePaths(expected, suiteDirectory, root);
 	const ignoreRegex = /(?:^|\/)node_modules(?:\/|$)/;
 	for (const script of coverage) {
 		const url = script.url;

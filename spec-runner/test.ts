@@ -248,33 +248,35 @@ process.stdout.write(JSON.stringify(report), () => process.exit(0));`,
 }
 
 const tester = spec('tester', s => {
-	s.test('attribute nested Node coverage to the suite directory', async a => {
-		const root = await mkdtemp(join(import.meta.dirname, 'node-root-'));
-		try {
-			const dir = join(root, 'dist/pkg/lib');
-			await mkdir(dir, { recursive: true });
-			const entryFile = join(dir, 'suite.js');
-			await writeFile(join(dir, 'index.js'), 'export const value = 42;');
-			await writeFile(entryFile, `import { spec } from ${JSON.stringify(import.meta.resolve('@cxl/spec'))};
+	for (const explicit of [true, false]) {
+		s.test('attribute nested Node coverage ' + (explicit ? 'with' : 'without') + ' vfsRoot', async a => {
+			const root = await mkdtemp(join(import.meta.dirname, 'node-root-'));
+			try {
+				const dir = join(root, 'dist/pkg/lib');
+				await mkdir(dir, { recursive: true });
+				const entryFile = join(dir, 'suite.js');
+				await writeFile(join(dir, 'index.js'), 'export const value = 42;');
+				await writeFile(entryFile, `import { spec } from ${JSON.stringify(import.meta.resolve('@cxl/spec'))};
 import { value } from './index.js';
 export default spec('nested', s => s.test('value', t => t.equal(value, 42)));`);
-			const report = await run({
-				node: true,
-				entryFile,
-				vfsRoot: root,
-				expectedCoverageFiles: ['/dist/pkg/index.js', '/dist/pkg/lib/index.js', '/dist/pkg/lib/suite.js']
-					.map(url => ({ url, functions: [] })),
-				reportPath: join(root, 'report.json'),
-				sources: new Map(),
-				log: () => {},
-			});
-			a.ok(report.success);
-			a.equalValues(report.coverage?.map(file => file.url), ['index.js', '/dist/pkg/index.js']);
-			a.ok((report.coverage?.[0]?.blockCovered ?? 0) > 0);
-		} finally {
-			await rm(root, { recursive: true, force: true });
-		}
-	});
+				const report = await run({
+					node: true,
+					entryFile,
+					vfsRoot: explicit ? root : undefined,
+					expectedCoverageFiles: ['/dist/pkg/index.js', '/dist/pkg/lib/index.js', '/dist/pkg/lib/suite.js']
+						.map(url => ({ url, functions: [] })),
+					reportPath: join(root, 'report.json'),
+					sources: new Map(),
+					log: () => {},
+				});
+				a.ok(report.success);
+				a.equalValues(report.coverage?.map(file => file.url), ['index.js', '/dist/pkg/index.js']);
+				a.ok((report.coverage?.[0]?.blockCovered ?? 0) > 0);
+			} finally {
+				await rm(root, { recursive: true, force: true });
+			}
+		});
+	}
 
 	s.test('exclude nested Node suite from coverage', async a => {
 		const dir = await mkdtemp(join(import.meta.dirname, 'node-entry-'));
@@ -2449,6 +2451,27 @@ export default spec('managed proxy fixture', async s => {
 					}
 				}
 			}
+		});
+
+		it.should('resolve nested Node aliases and exclude the suite without a coverage root', async a => {
+			const entryFile = 'dist/pkg/lib/suite.js';
+			const report = await generateReport(suite, [script('index.js', 1), script('suite.js', 1)], {
+				entryFile,
+				expectedCoverageFiles: [
+					script('/dist/pkg/index.js', 0),
+					script('/dist/pkg/lib/index.js', 0),
+					script('/dist/pkg/lib/suite.js', 0),
+				],
+			});
+			a.equalValues(report.coverage?.map(file => file.url), ['index.js', '/dist/pkg/index.js']);
+			a.equal(report.summary.coverage?.fileTotal, 2);
+			a.equal(report.summary.coverage?.blockCoveragePct, 50);
+
+			const other = await generateReport(suite, [script('index.js', 1)], {
+				entryFile,
+				expectedCoverageFiles: [script('/dist/other/index.js', 0)],
+			});
+			a.equal(other.summary.coverage?.blockCovered, 0);
 		});
 
 		it.should('prefer exact coverage over package aliases and reject ambiguous aliases', async a => {

@@ -1160,6 +1160,24 @@ export default spec('glob', s => {
 		});
 	});
 
+	s.test('quoted question marks match literally', a => {
+		const quoted = 'docs/"FAQ?"/index.md';
+		const escaped = 'docs/FAQ\\?/index.md';
+		const wildcard = 'docs/FAQ?/index.md';
+		for (const options of [undefined, { gitignore: true }]) {
+			isMatch(a, 'docs/FAQ?/index.md', quoted, options);
+			isMatch(a, 'docs/"FAQ?"/index.md', quoted, options);
+			isNotMatch(a, 'docs/FAQ?/index.js', quoted, options);
+			isMatch(a, 'docs/FAQ?/index.md', escaped, options);
+			for (const path of ['docs/FAQ1/index.md', 'docs/FAQx/index.md']) {
+				isNotMatch(a, path, quoted, options);
+				isNotMatch(a, path, escaped, options);
+				isMatch(a, path, wildcard, options);
+			}
+			isNotMatch(a, 'docs/FAQ12/index.md', wildcard, options);
+		}
+	});
+
 	s.test('quoted route parentheses match literally', a => {
 		const quoted = 'app/"(marketing)"/*.tsx';
 		const grouped = 'app/(marketing)/*.tsx';

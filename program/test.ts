@@ -139,6 +139,28 @@ export default spec('program', s => {
 			a.equalValues(result.$, []);
 		});
 
+		a.test('preserves declared digit flags after numeric options', a => {
+			const digits = {
+				...numeric,
+				one: { short: '1', type: 'boolean', help: 'one' },
+				two: { short: '2', type: 'boolean', help: 'two' },
+			} as const;
+			for (const option of ['--offset', '-o']) {
+				const single = parseArgv(digits, [option, '-1']);
+				a.equal(single.offset, 0);
+				a.equal(single.one, true);
+				const cluster = parseArgv(digits, [option, '-12']);
+				a.equal(cluster.offset, 0);
+				a.equal(cluster.one, true);
+				a.equal(cluster.two, true);
+				const partial = parseArgv(digits, [option, '-13']);
+				a.equal(partial.offset, -13);
+				a.equal(partial.one, undefined);
+				a.equal(parseArgv(digits, [option + '=-1']).offset, -1);
+				a.equal(parseArgv(digits, [option + '=-12']).offset, -12);
+			}
+		});
+
 		a.test('preserves signs and order for repeated numbers', a => {
 			const result = parseArgv(
 				{ offset: { ...numeric.offset, many: true } },

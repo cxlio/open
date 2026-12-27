@@ -211,14 +211,21 @@ function unquote(value: string) {
 		: value;
 }
 
-function findParameter<T extends Record<string, Parameter>>(
+function lookupParameter<T extends Record<string, Parameter>>(
 	parameters: T,
 	shortcut: string,
-): [keyof T, Parameter] {
+): [keyof T, Parameter] | undefined {
 	for (const key in parameters) {
 		if (parameters[key]?.short === shortcut) return [key, parameters[key]];
 	}
+}
 
+function findParameter<T extends Record<string, Parameter>>(
+	parameters: T,
+	shortcut: string,
+) {
+	const match = lookupParameter(parameters, shortcut);
+	if (match) return match;
 	throw new Error(`Invalid parameter "${shortcut}"`);
 }
 
@@ -296,6 +303,7 @@ export function parseParameters(
 }
 
 function argvOptionValue(
+	parameters: Record<string, Parameter>,
 	param: Parameter,
 	token: string,
 	equals: number,
@@ -303,7 +311,10 @@ function argvOptionValue(
 ) {
 	if (equals !== -1) return token.slice(equals + 1);
 	if (!next?.startsWith('-')) return next;
-	return param.type === 'number' && /^-\d+$/.test(next) ? next : undefined;
+	if (param.type !== 'number' || !/^-\d+$/.test(next)) return;
+	for (const digit of next.slice(1)) {
+		if (!lookupParameter(parameters, digit)) return next;
+	}
 }
 
 export function parseArgvTokens<T extends Record<string, Parameter>>(
@@ -335,7 +346,13 @@ export function parseArgvTokens(
 				continue;
 			}
 
-			const value = argvOptionValue(param, token, equals, argv[i + 1]);
+			const value = argvOptionValue(
+				parameters,
+				param,
+				token,
+				equals,
+				argv[i + 1],
+			);
 			setParam(result, [key, param], value);
 			if (equals === -1 && value !== undefined) i++;
 			continue;
@@ -355,7 +372,13 @@ export function parseArgvTokens(
 			if (!short) throw new Error('Invalid parameter');
 
 			const param = findParameter(parameters, short);
-			const value = argvOptionValue(param[1], token, equals, argv[i + 1]);
+			const value = argvOptionValue(
+				parameters,
+				param[1],
+				token,
+				equals,
+				argv[i + 1],
+			);
 			setParam(result, param, value);
 			if (equals === -1 && value !== undefined) i++;
 			continue;

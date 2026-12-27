@@ -68,6 +68,55 @@ export default spec('keyboard', s => {
 			a.equal(normalize('+', { shiftMap: { '+': '1' } }), 'shift+1');
 		});
 
+		it.should('match browser key names to live shortcuts', a => {
+			const element = a.element('div');
+			let live = '';
+			a.afterAll(handleKeyboard({
+				element,
+				onKey: key => {
+					live = key;
+					return true;
+				},
+			}));
+
+			for (const [key, token] of Object.entries({
+				ArrowUp: 'up',
+				ArrowDown: 'down',
+				ArrowLeft: 'left',
+				ArrowRight: 'right',
+				Escape: 'esc',
+			})) {
+				for (const ctrlKey of [false, true]) {
+					const prefix = ctrlKey ? 'ctrl+' : '';
+					element.dispatchEvent(
+						new KeyboardEvent('keydown', { key, code: key, ctrlKey }),
+					);
+					a.equal(live, prefix + token);
+					a.equal(normalize(prefix + key), live);
+					a.equal(normalize(live), live);
+				}
+			}
+		});
+
+		it.should('respect custom translation of browser key names', a => {
+			const input = 'Ctrl+ArrowLeft Escape';
+			const layout: KeyboardLayout = {
+				translate: ({ key, code }) => code || 'custom-' + key,
+			};
+			a.equal(normalize(input, layout), 'ctrl+custom-arrowleft custom-escape');
+			a.equal(normalize(input), 'ctrl+left esc');
+		});
+
+		it.should('keep codes empty for a replaced default translator', a => {
+			const { translate } = enUsKeyboardLayout;
+			try {
+				enUsKeyboardLayout.translate = ({ code, key }) => code || key;
+				a.equal(normalize('ArrowLeft Escape', enUsKeyboardLayout), 'arrowleft escape');
+			} finally {
+				enUsKeyboardLayout.translate = translate;
+			}
+		});
+
 		it.should('normalize special keys with modifiers', a => {
 			const layout: KeyboardLayout = {
 				...enUsKeyboardLayout,

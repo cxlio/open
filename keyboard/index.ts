@@ -131,6 +131,13 @@ const TranslateKey: Record<string, string | undefined> = {
 	Slash: '/',
 };
 
+const shortcutCodes = new Map(
+	['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Escape'].map(code => [
+		code.toLowerCase(),
+		code,
+	]),
+);
+
 export const enUsKeyboardLayout = {
 	shiftMap: SHIFT_MAP,
 	/**
@@ -150,6 +157,8 @@ export const enUsKeyboardLayout = {
 		return key.toLowerCase();
 	},
 };
+
+const defaultTranslate = enUsKeyboardLayout.translate;
 
 export const KeyboardLayoutData: Record<string, KeyboardLayout> = {
 	'en-US': enUsKeyboardLayout,
@@ -368,5 +377,9 @@ export function parseKey(
 export function normalize(key: string, layout = getDefaultLayout()): string {
 	const newLayout = augmentLayout(layout);
 	const sequence = _parseKey(key, newLayout);
+	if (newLayout.translate === defaultTranslate) {
+		for (const event of sequence)
+			event.code = shortcutCodes.get(event.key) ?? event.code;
+	}
 	return sequence.map(key => keyboardEventToString(key, newLayout)).join(' ');
 }

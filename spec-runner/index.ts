@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { resolve } from 'path';
 import {
 	program,
 	parseArgv,
@@ -112,6 +113,21 @@ function parseFailurePage(value?: string) {
 	return page;
 }
 
+function validateReportPaths(config: SpecRunner) {
+	const report = resolve(config.reportPath);
+	const document = config.documentPath && resolve(config.documentPath);
+	if (report === document)
+		throw new Error(`--reportPath and --documentPath conflict: ${report}`);
+
+	for (const entry of [config.entryFile, ...(config.additionalEntries ?? [])]) {
+		const path = resolve(entry);
+		if (path === report || path === document) {
+			const option = path === report ? '--reportPath' : '--documentPath';
+			throw new Error(`${option} conflicts with suite entry: ${path}`);
+		}
+	}
+}
+
 const start = program({}, async ({ log }) => {
 	const { $, concurrency, grep: grepPattern, failurePage, ...rest } =
 		parseArgv(parameters);
@@ -133,6 +149,7 @@ const start = program({}, async ({ log }) => {
 		grep: parseGrep(grepPattern),
 	};
 
+	validateReportPaths(config);
 	const report = await run(config);
 
 	printReportV2(report, {

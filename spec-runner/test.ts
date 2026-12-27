@@ -1637,6 +1637,44 @@ export default spec('literal', s => s.ok(false, 'literal failure'));`);
 			}
 		});
 
+	s.test('CLI report collisions', async a => {
+		const dir = await mkdtemp(join(import.meta.dirname, 'report-cli-'));
+		const fixture = `import { writeFileSync } from 'node:fs';
+writeFileSync('loaded', 'yes');
+import { spec } from '@cxl/spec';
+export default spec('passing', s => s.ok(true));`;
+		const files = new Map([
+			['test.js', fixture],
+			['second.js', fixture],
+			['existing', 'previous report'],
+		]);
+		try {
+			for (const [file, content] of files)
+				await writeFile(join(dir, file), content);
+
+			for (const [args, option, conflict, file] of [
+				[['--node', '--reportPath', './test.js'], '--reportPath', 'entry', 'test.js'],
+				[['--node', '--documentPath', 'test.js'], '--documentPath', 'entry', 'test.js'],
+				[['test.js', 'second.js', '--documentPath', './second.js'], '--documentPath', 'entry', 'second.js'],
+				[['test-report.json'], '--reportPath', 'entry', 'test-report.json'],
+				[['--node', '--reportPath', './existing', '--documentPath', join(dir, 'existing')], '--reportPath', '--documentPath', 'existing'],
+				[['--reportPath', 'sub/../test-report.html'], '--reportPath', '--documentPath', 'test-report.html'],
+			] as const) {
+				const { code, stderr } = await runFailingCli(
+					[...args, '--ignoreCoverage'], [], process.env, 5000, dir,
+				);
+				a.equal(code, 1, stderr);
+				for (const part of [option, conflict, join(dir, file)])
+					a.ok(stderr.includes(part), stderr);
+				a.equal((await readdir(dir)).length, files.size);
+				for (const [name, content] of files)
+					a.equal(await readFile(join(dir, name), 'utf8'), content);
+			}
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
 	s.test('Node CLI entries', async a => {
 		const dir = await mkdtemp(join(import.meta.dirname, 'node-cli-'));
 		const cli = (...args: string[]) => runFailingCli(
@@ -1662,10 +1700,17 @@ export default spec('passing', s => s.ok(true));`);
 				a.equal(existsSync(join(dir, 'test-report.html')), false);
 			}
 
+			const json = join(dir, 'test-report.json');
+			const html = join(dir, 'test-report.html');
 			for (const args of [['passing.js'], []]) {
+				await writeFile(json, 'old');
+				await writeFile(html, 'old');
 				const { code, stderr } = await cli(...args);
 				a.equal(code, undefined, stderr);
 				a.equal(await readFile(marker, 'utf8'), args[0] ?? 'test.js');
+				const report: Report = JSON.parse(await readFile(json, 'utf8'));
+				a.ok(report.success);
+				a.ok((await readFile(html, 'utf8')).startsWith('<!doctype html>'));
 			}
 		} finally {
 			await rm(dir, { recursive: true, force: true });

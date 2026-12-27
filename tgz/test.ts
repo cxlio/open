@@ -344,12 +344,16 @@ export default spec('tgz', it => {
 		a.ok(error instanceof Error && error.message === 'Truncated tar header');
 	});
 
-	for (const [name, extract] of [
+	const adapters = [
 		['untar', untar],
 		['untarStream', (tar: Uint8Array) => untarStream(chunksOf(tar, 137))],
 		['tgz', (tar: Uint8Array) =>
 			tgz(chunksOf(tar, 137).pipeThrough(new CompressionStream('gzip')))],
-	] as const) {
+	] as const;
+	const extractors = (tar: Uint8Array) =>
+		adapters.map(([, extract]) => () => extract(tar));
+
+	for (const [name, extract] of adapters) {
 		it.should(`skip GNU volume labels via ${name}`, async a => {
 			const control = namedTar('first', 'second');
 			const second = control.subarray(1024);
@@ -617,11 +621,8 @@ export default spec('tgz', it => {
 		const local = paxTar('12 mtime=42\n', 'x', entries.slice(1024));
 		const tar = paxTar('17 mtime=123.456\n', 'g',
 			new Uint8Array([...entries.subarray(0, 1024), ...local]));
-		for (const files of [
-			await untar(tar),
-			await untarStream(chunksOf(tar, 137)),
-			await tgz(chunksOf(tar, 137).pipeThrough(new CompressionStream('gzip'))),
-		]) {
+		for (const [, extract] of adapters) {
+			const files = await extract(tar);
 			a.equalValues(
 				files.map(f => [f.path, ...f.content, f.lastModified.getTime()]),
 				[['first/config.json', 97, 123456], ['second/config.json', 98, 42000],
@@ -638,11 +639,8 @@ export default spec('tgz', it => {
 		const local = paxTar('10 mtime=\n', 'x', entries.slice(1024));
 		const tar = paxTar('12 mtime=42\n', 'g',
 			new Uint8Array([...entries.subarray(0, 1024), ...local]));
-		for (const files of [
-			await untar(tar),
-			await untarStream(chunksOf(tar, 137)),
-			await tgz(chunksOf(tar, 137).pipeThrough(new CompressionStream('gzip'))),
-		]) {
+		for (const [, extract] of adapters) {
+			const files = await extract(tar);
 			a.equalValues(
 				files.map(f => [f.path, ...f.content]),
 				[['first/config.json', 97], ['second/config.json', 98], ['third/config.json', 99]],
@@ -691,15 +689,13 @@ export default spec('tgz', it => {
 			const tar = paxTar(records, 'x', entries);
 			const expected = [['second/config.json', 98, 2000]];
 			if (time !== undefined) expected.unshift([path, 97, time]);
-			for (const files of [
-				await untar(tar),
-				await untarStream(chunksOf(tar, 137)),
-				await tgz(chunksOf(tar, 137).pipeThrough(new CompressionStream('gzip'))),
-			])
+			for (const [, extract] of adapters) {
+				const files = await extract(tar);
 				a.equalValues(
 					files.map(f => [f.path, ...f.content, f.lastModified.getTime()]),
 					expected,
 				);
+			}
 		});
 	}
 
@@ -714,12 +710,6 @@ export default spec('tgz', it => {
 		entries.set(files.subarray(1024, 2048), next);
 		return paxTar(records, 'x', entries);
 	};
-
-	const extractors = (tar: Uint8Array) => [
-		() => untar(tar),
-		() => untarStream(chunksOf(tar, 137)),
-		() => tgz(chunksOf(tar, 137).pipeThrough(new CompressionStream('gzip'))),
-	];
 
 	const listing = 'Yfile.txt\0'.repeat(10) + '\0';
 
@@ -915,11 +905,8 @@ export default spec('tgz', it => {
 		const first = 'a'.repeat(100);
 		const second = 'b'.repeat(100);
 		const tar = configTar(first, second, '');
-		for (const files of [
-			await untar(tar),
-			await untarStream(chunksOf(tar, 137)),
-			await tgz(chunksOf(tar, 137).pipeThrough(new CompressionStream('gzip'))),
-		])
+		for (const [, extract] of adapters) {
+			const files = await extract(tar);
 			a.equalValues(
 				files.map(f => [f.path, decode(f.content)]),
 				[
@@ -928,6 +915,7 @@ export default spec('tgz', it => {
 					['config.json', 'c'],
 				],
 			);
+		}
 	});
 
 	it.should('reject traversal in a USTAR prefix', async a => {

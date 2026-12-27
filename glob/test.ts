@@ -1178,6 +1178,26 @@ export default spec('glob', s => {
 		}
 	});
 
+	s.test('quoted brace lists and ranges match literal directories', a => {
+		for (const [name, expanded, outside] of [
+			['{id,slug}', ['id', 'slug'], 'other'],
+			['{1..3}', ['1', '2', '3'], '4'],
+		] as const) {
+			const quoted = `api/"${name}"/*.ts`;
+			const unquoted = `api/${name}/*.ts`;
+			for (const options of [undefined, { gitignore: true }]) {
+				isMatch(a, `api/${name}/a.ts`, quoted, options);
+				isMatch(a, `api/"${name}"/a.ts`, quoted, options);
+				isNotMatch(a, `api/${name}/a.js`, quoted, options);
+				for (const dir of expanded) {
+					isNotMatch(a, `api/${dir}/a.ts`, quoted, options);
+					isMatch(a, `api/${dir}/a.ts`, unquoted, options);
+				}
+				isNotMatch(a, `api/${outside}/a.ts`, unquoted, options);
+			}
+		}
+	});
+
 	s.test('quoted route parentheses match literally', a => {
 		const quoted = 'app/"(marketing)"/*.tsx';
 		const grouped = 'app/(marketing)/*.tsx';

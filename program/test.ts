@@ -120,6 +120,44 @@ export default spec('program', s => {
 	});
 
 	s.test('parseArgv', a => {
+		const numeric = {
+			offset: { short: 'o', type: 'number', help: 'offset' },
+			verbose: { short: 'v', type: 'boolean', help: 'verbose' },
+		} as const;
+
+		a.test('accepts negative integers after numeric options', a => {
+			const expected = parseArgv(numeric, ['--offset=-12']);
+			a.equal(expected.offset, -12);
+			for (const option of ['--offset', '-o']) {
+				const result = parseArgv(numeric, [option, '-12']);
+				a.equal(result.offset, expected.offset);
+				a.equalValues(result.$, []);
+			}
+			const result = parseArgv(numeric, ['-o', '-1', '-v']);
+			a.equal(result.offset, -1);
+			a.equal(result.verbose, true);
+			a.equalValues(result.$, []);
+		});
+
+		a.test('preserves signs and order for repeated numbers', a => {
+			const result = parseArgv(
+				{ offset: { ...numeric.offset, many: true } },
+				['-o', '-1', '--offset', '2', '-o', '-12'],
+			);
+			a.equalValues(result.offset ?? [], [-1, 2, -12]);
+			a.equalValues(result.$, []);
+		});
+
+		a.test('keeps flags and separators distinct from numbers', a => {
+			const flags = parseArgv(numeric, ['--offset', '-v']);
+			a.equal(flags.offset, 0);
+			a.equal(flags.verbose, true);
+			const rest = parseArgv(numeric, ['-o', '--', '-12']);
+			a.equal(rest.offset, 0);
+			a.equalValues(rest.$, ['-12']);
+			a.throws(() => parseArgv(numeric, ['-o', '-12x']));
+		});
+
 		a.test('preserves multi-word values', a => {
 			const parameters = {
 				grep: { type: 'string', help: 'grep' },

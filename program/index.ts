@@ -295,9 +295,15 @@ export function parseParameters(
 	return result;
 }
 
-function argvOptionValue(token: string, equals: number, next: string | undefined) {
+function argvOptionValue(
+	param: Parameter,
+	token: string,
+	equals: number,
+	next: string | undefined,
+) {
 	if (equals !== -1) return token.slice(equals + 1);
-	return next?.startsWith('-') ? undefined : next;
+	if (!next?.startsWith('-')) return next;
+	return param.type === 'number' && /^-\d+$/.test(next) ? next : undefined;
 }
 
 export function parseArgvTokens<T extends Record<string, Parameter>>(
@@ -329,7 +335,7 @@ export function parseArgvTokens(
 				continue;
 			}
 
-			const value = argvOptionValue(token, equals, argv[i + 1]);
+			const value = argvOptionValue(param, token, equals, argv[i + 1]);
 			setParam(result, [key, param], value);
 			if (equals === -1 && value !== undefined) i++;
 			continue;
@@ -349,7 +355,7 @@ export function parseArgvTokens(
 			if (!short) throw new Error('Invalid parameter');
 
 			const param = findParameter(parameters, short);
-			const value = argvOptionValue(token, equals, argv[i + 1]);
+			const value = argvOptionValue(param[1], token, equals, argv[i + 1]);
 			setParam(result, param, value);
 			if (equals === -1 && value !== undefined) i++;
 			continue;

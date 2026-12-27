@@ -538,6 +538,26 @@ export default spec('glob', s => {
 		isNotMatch(a, '/', '[!0-9]', options);
 	});
 
+	s.test('repeated positive classes require an explicit slash to cross segments', a => {
+		for (const options of [undefined, { gitignore: true }]) {
+			const files = 'rx/[\\D]+.ts';
+			isMatch(a, 'rx/index.ts', files, options);
+			isMatch(a, 'rx/test.ts', files, options);
+			isNotMatch(a, 'rx/test/concat.ts', files, options);
+			isNotMatch(a, 'rx/test2.ts', files, options);
+			isMatch(a, 'rx/test/concat.ts', 'rx/[a-z/]+.ts', options);
+
+			const releases = 'releases/[.-9]+.zip';
+			isMatch(a, 'releases/1.2.zip', releases, options);
+			isNotMatch(a, 'releases/1/2.zip', releases, options);
+			isNotMatch(a, 'releases/1/2/3.zip', releases, options);
+			isNotMatch(a, 'releases//.zip', 'releases/[.-9].zip', options);
+
+			const capture = globToRegex('releases/[.-9]+.(zip|tar)', options);
+			a.equalValues(capture.exec('releases/1.2.zip')?.slice(1), ['zip']);
+		}
+	});
+
 	s.test('repeated caret-negated classes stay in one path segment', a => {
 		const pattern = 'rx/[^a]+.ts';
 		isMatch(a, 'rx/test.ts', pattern);

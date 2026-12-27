@@ -132,7 +132,7 @@ function globToRegexString(
 		const literal = glob[start] === ']' ? '\\' : '';
 		const result = `[${negated ? '^' : ''}${literal}${glob.slice(start, end + 1)}`;
 		const repeated = glob[end + 1] === '+';
-		if (repeated && excludesSlash && slash === -1)
+		if (repeated && slash === -1)
 			return [end + 1, `${reStr}(?:(?!/)${result})+`] as const;
 
 		const prefix = slash === -1 ? '(?!/)' : '';

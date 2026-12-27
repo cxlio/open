@@ -654,6 +654,50 @@ export default spec('rx', suite => {
 				ref.complete();
 			});
 
+			s.test('delivers updates made during initial replay', a => {
+				const r = ref<number>();
+				const values: number[] = [];
+				r.next(1);
+				const sub = r.subscribe(value => {
+					values.push(value);
+					if (value === 1) r.next(2);
+				});
+				a.equal(values.join(), '1,2');
+				r.next(3);
+				a.equal(values.join(), '1,2,3');
+				sub.unsubscribe();
+				r.next(4);
+				a.equal(values.join(), '1,2,3');
+			});
+
+			s.test('take(1) completes during initial replay', a => {
+				const r = ref<number>();
+				const events: (number | string)[] = [];
+				r.next(1);
+				r.take(1).subscribe({
+					next: value => events.push(value),
+					complete: () => events.push('complete'),
+				});
+				a.equal(events.join(), '1,complete');
+				r.next(2);
+				a.equal(events.join(), '1,complete');
+			});
+
+			s.test('waits for a value and skips replay after completion', a => {
+				const r = ref<number>();
+				const events: (number | string)[] = [];
+				const observer = {
+					next: (value: number) => events.push(value),
+					complete: () => events.push('complete'),
+				};
+				r.subscribe(observer);
+				a.equal(events.length, 0);
+				r.next(1);
+				r.complete();
+				r.subscribe(observer);
+				a.equal(events.join(), '1,complete,complete');
+			});
+
 			s.test('should throw if not initialized', a => {
 				const r = ref<boolean>();
 				a.throws(() => r.value);

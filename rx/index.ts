@@ -544,9 +544,9 @@ export class Reference<T> extends Subject<T> {
 	}
 
 	protected onSubscribe(subscription: Subscriber<T>) {
+		super.onSubscribe(subscription);
 		if (!this.closed && this.$value !== Undefined)
 			subscription.next(storedValue<T>(this.$value));
-		super.onSubscribe(subscription);
 	}
 }
 

@@ -7,6 +7,98 @@ export default spec('OrderedSubject', s => {
 		a.ok(orderedSubject instanceof OrderedSubject);
 	});
 
+	for (const terminal of ['complete', 'error'] as const) {
+		s.test(`OrderedSubject drains values before nested ${terminal}`, a => {
+			const subject = new OrderedSubject<number>();
+			const error = new Error('original');
+			const first: unknown[] = [];
+			const second: unknown[] = [];
+			const removed: unknown[] = [];
+
+			for (const events of [first, second, removed]) {
+				const subscription = subject.subscribe({
+					next(value) {
+						events.push(value);
+						if (events === removed) subscription.unsubscribe();
+						if (events === first && value === 1) {
+							subject.next(2);
+							if (terminal === 'complete') subject.complete();
+							else subject.error(error);
+							subject.next(3);
+							subject.error(new Error('ignored'));
+							subject.complete();
+						}
+					},
+					complete: () => events.push('complete'),
+					error: e => events.push(e),
+				});
+			}
+
+			subject.next(1);
+			for (const events of [first, second]) {
+				a.equalValues(events.slice(0, 2), [1, 2]);
+				a.equal(events.length, 3);
+				a.equal(events[2], terminal === 'complete' ? 'complete' : error);
+			}
+			a.equalValues(removed, [1]);
+			a.ok(subject.closed);
+		});
+	}
+
+	s.test('OrderedSubject completes before rethrowing a listener failure', a => {
+		const subject = new OrderedSubject<number>();
+		const failure = new Error('listener');
+		const events: (number | string)[] = [];
+		subject.subscribe(() => {
+			subject.next(2);
+			subject.complete();
+			throw failure;
+		});
+		subject.subscribe({
+			next: value => events.push(value),
+			complete: () => events.push('complete'),
+		});
+
+		let caught;
+		try {
+			subject.next(1);
+		} catch (e) {
+			caught = e;
+		}
+		a.equal(caught, failure);
+		a.equalValues(events, [1, 2, 'complete']);
+	});
+
+	for (const nested of [true, false]) {
+		s.test(`${nested ? 'Nested: first' : 'Idle: last'} error handler failure wins`, a => {
+			const subject = new OrderedSubject<number>();
+			const first = new Error('first');
+			const last = new Error('last');
+			const calls: Error[] = [];
+			subject.subscribe({
+				next: () => subject.error('source'),
+				error: () => undefined,
+			});
+			for (const failure of [first, last])
+				subject.subscribe({
+					error() {
+						calls.push(failure);
+						throw failure;
+					},
+				});
+
+			let caught;
+			try {
+				if (nested) subject.next(1);
+				else subject.error('source');
+			} catch (e) {
+				caught = e;
+			}
+			a.equal(caught, nested ? first : last);
+			a.equalValues(calls, [first, last]);
+		});
+	}
+
 	s.test('OrderedSubject finishes delivery before rethrowing', a => {
 		const subject = new OrderedSubject<number>();
 		const values: number[] = [];

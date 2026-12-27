@@ -258,6 +258,23 @@ export class Observable<T, P = 'none' | 'emit1'> {
 	}
 }
 
+function notifyError<T, E>(
+	observers: Set<Subscriber<T>>,
+	value: E,
+	rethrow: 'first' | 'last',
+) {
+	let failure: { error: unknown } | undefined;
+	for (const subscriber of Array.from(observers)) {
+		if (subscriber.closed) continue;
+		try {
+			subscriber.error(value);
+		} catch (error) {
+			if (!failure || rethrow === 'last') failure = { error };
+		}
+	}
+	if (failure) throw failure.error;
+}
+
 /**
  * A Subject is an Observable that allows values to be
  * multicasted to many Observers.
@@ -301,17 +318,7 @@ export class Subject<T, ErrorT = unknown> extends Observable<T> {
 	error(e: ErrorT): void {
 		if (!this.closed) {
 			this.closed = true;
-			let shouldThrow = false,
-				lastError;
-			for (const s of Array.from(this.observers))
-				try {
-					if (!s.closed) s.error(e);
-				} catch (e) {
-					shouldThrow = true;
-					lastError = e;
-					/* noop */
-				}
-			if (shouldThrow) throw lastError;
+			notifyError(this.observers, e, 'last');
 		}
 	}
 
@@ -398,9 +405,23 @@ export class Signal extends Observable<void> {
 export class OrderedSubject<T> extends Subject<T> {
 	private queue: T[] = [];
 	private emitting = false;
+	#terminal?: () => void;
+
+	complete() {
+		if (this.emitting) this.#terminal ??= () => super.complete();
+		else super.complete();
+	}
+
+	error(error: Parameters<ErrorFunction>[0]) {
+		if (!this.emitting) return super.error(error);
+		this.#terminal ??= () => {
+			this.closed = true;
+			notifyError(this.observers, error, 'first');
+		};
+	}
 
 	next(a: T) {
-		if (this.closed) return;
+		if (this.closed || this.#terminal) return;
 		if (this.emitting) {
 			this.queue.push(a);
 			return;
@@ -414,10 +435,20 @@ export class OrderedSubject<T> extends Subject<T> {
 					const result = this.#emit(value);
 					failure ??= result;
 				}
+			try {
+				this.#finish();
+			} catch (error) {
+				failure ??= { error };
+			}
 			if (failure) throw failure.error;
 		} finally {
 			this.emitting = false;
+			this.#terminal = undefined;
 		}
+	}
+
+	#finish() {
+		this.#terminal?.();
 	}
 
 	#emit(value: T) {

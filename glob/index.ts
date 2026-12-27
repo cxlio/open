@@ -221,13 +221,13 @@ function compilePositive(
 	type Boundary = 'root' | 'segment' | 'embedded';
 	const groupBoundaries: {
 		boundary: Boundary;
-		emptyBranches: Replacement[];
-		start: number;
+		guardStart: number;
 		pending: number;
 		directories: boolean;
 		separatorStart: number;
 	}[] = [];
 	type Replacement = { start: number; end: number; replacement: string };
+	const emptyGuards: Replacement[] = [];
 	const directorySeparators: Replacement[] = [];
 	let directoryEnd = -2;
 	const pendingTerminals: (Replacement & { segmentEnd?: boolean })[] = [];
@@ -244,11 +244,15 @@ function compilePositive(
 		groupBoundaries.push({
 			boundary: currentBoundary(modifierIndex === i - 1 ? i - 1 : i),
 			pending: pendingTerminals.length,
-			emptyBranches: [],
-			start: reStr.length - (glob[i] === '(' ? 1 : 0),
+			guardStart: emptyGuards.length,
 			directories: true,
 			separatorStart: directorySeparators.length,
 		});
+		const mod = glob[i] === '(' && parensMod.at(-1);
+		if (mod === '?' || mod === '*' || mod === '^*') {
+			const start = reStr.length - 1;
+			emptyGuards.push({ start, end: start, replacement: '(?:' });
+		}
 		branchStart = i + 1;
 	}
 
@@ -270,9 +274,9 @@ function compilePositive(
 	}
 
 	function recordEmptyBranch() {
-		if (branchStart !== i) return;
+		if (branchStart !== i || !groupBoundaries.length) return;
 		const start = reStr.length;
-		groupBoundaries.at(-1)?.emptyBranches.push({
+		emptyGuards.push({
 			start,
 			end: start,
 			replacement: segmentGuard,
@@ -304,10 +308,7 @@ function compilePositive(
 		recordEmptyBranch();
 		const group = groupBoundaries.pop();
 		if (!group) return;
-		const beforeStar = precedesFilenameStar(mod);
-		if (beforeStar && group.emptyBranches.length)
-			reStr = applyReplacements(group.emptyBranches);
-		const continued = next && !endsAlternative(next);
+		const continued = !!next && !endsAlternative(next);
 		if (continued) {
 			if (next === '/' && pendingTerminals.length > group.pending) {
 				const boundaries = pendingTerminals.slice(group.pending).filter(r => r.segmentEnd);
@@ -317,7 +318,6 @@ function compilePositive(
 		}
 		if (required && group.directories && recordDirectoryEnd()) {
 			directoryEnd = i;
-			if (!continued) return;
 			const after = glob[i + 3];
 			if (glob.startsWith('**', i + 1) && endsGlobstarSegment(after)) {
 				const separators = directorySeparators.slice(group.separatorStart);
@@ -326,8 +326,35 @@ function compilePositive(
 				reStr = applyReplacements(separators);
 			}
 		}
-		directorySeparators.length = group.separatorStart;
-		if (beforeStar && !required) return group.start;
+		if (continued || directoryEnd !== i)
+			directorySeparators.length = group.separatorStart;
+
+		finishGroup(mod, group.guardStart, continued);
+	}
+
+	function finishGroup(mod: string | number, guardStart: number, continued: boolean) {
+		reStr += ')';
+		if (typeof mod === 'number') {
+			emptyGuards.length = guardStart;
+			return;
+		}
+		const repeat = mod === '^*' ? (isEndOfPath(i) ? '+' : '*') : mod;
+		reStr += repeat;
+		const beforeStar = precedesFilenameStar(mod);
+		if (beforeStar || (!continued && groupBoundaries.length)) {
+			if (repeat === '?' || repeat === '*') {
+				const end = reStr.length;
+				emptyGuards.push({
+					start: end - 1,
+					end,
+					replacement: (repeat === '*' ? '+' : '') + '|' + segmentGuard + ')',
+				});
+			}
+			if (!beforeStar) return;
+			if (emptyGuards.length > guardStart)
+				reStr = applyReplacements(emptyGuards.slice(guardStart));
+		}
+		emptyGuards.length = guardStart;
 	}
 
 	function parsePunctuation(c: string, la: string | undefined) {
@@ -477,9 +504,8 @@ function compilePositive(
 				if (inParens) {
 					const mod = parensMod.pop() ?? '';
 					inParens--;
-					const start = closeGroup(la, mod);
+					closeGroup(la, mod);
 					if (typeof mod === 'number') {
-						reStr += ')';
 						const replacement = '(?:/|$)';
 						if (!la || la === '/') reStr += replacement;
 						else if (endsAlternative(la)) {
@@ -489,12 +515,7 @@ function compilePositive(
 						const wildcard =
 							lastSeparator >= mod ? '[\\s\\S]*' : '[^/]*';
 						reStr += `)${wildcard})`;
-					} else if (start !== undefined) {
-						const repeat = mod === '?' ? '' : '+';
-						reStr = reStr.slice(0, start) +
-							`(?:${reStr.slice(start)})${repeat}|${segmentGuard})`;
-					} else if (mod === '^*') reStr += isEndOfPath(i) ? ')+' : ')*';
-					else reStr += `)${mod}`;
+					}
 				} else {
 					reStr += '\\)';
 					isStartOfPath = false;
@@ -529,7 +550,6 @@ function compilePositive(
 					inGroup--;
 					if (!inGroup && i !== len - 1) braceBranches = undefined;
 					closeGroup(la);
-					reStr += ')';
 					if (la === '+') {
 						reStr += '+';
 						i++;

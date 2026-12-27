@@ -94,6 +94,24 @@ export default spec('glob', s => {
 		}
 	});
 
+	s.test('nested optional prefixes match their expanded alternatives', a => {
+		const visible = ['app/foo.env', 'app/bar.env', 'app/dev.env'];
+		const files = ['.env', 'app/.env', 'app/.local.env', ...visible];
+		for (const options of [undefined, { gitignore: true }]) {
+			for (const pattern of [
+				['**/?(foo)*.env', '**/bar*.env'],
+				'**/{?(foo),bar}*.env',
+				'**/@(?(foo)|bar)*.env',
+				'**/{bar,@(?(foo)|bar)}*.env',
+			]) {
+				const regex = globToRegex(pattern, options);
+				a.equalValues(files.filter(file => regex.test(file)), visible);
+			}
+			isMatch(a, 'ab/.txt', 'a?(b/)*.txt', options);
+			isMatch(a, 'ab/.txt', 'a{?(b/),c}*.txt', options);
+		}
+	});
+
 	s.test('wildcards after optional prefixes exclude leading dots', a => {
 		const visible = [
 			'package.json',

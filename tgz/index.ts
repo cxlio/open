@@ -26,16 +26,18 @@ function copy(data: Uint8Array) {
 	return result;
 }
 
+const pathDecoder = new TextDecoder('utf-8', { ignoreBOM: true });
+
 function string(
 	buffer: Uint8Array,
 	start: number,
 	size: number,
-	type = 'utf-8',
+	decoder = new TextDecoder(),
 ) {
 	const len = start + size;
 	let i = start;
 	while (i < len && buffer[i] !== 0) i++;
-	return new TextDecoder(type).decode(buffer.slice(start, i));
+	return decoder.decode(buffer.slice(start, i));
 }
 
 function paxTime(value: string) {
@@ -158,7 +160,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 	function consume(buffer: Uint8Array, assembled?: Uint8Array) {
 		while (buffer.length >= expected) {
 			if (header) {
-				if (header === 'L') longName = string(buffer, 0, size);
+				if (header === 'L') longName = string(buffer, 0, size, pathDecoder);
 				else if (header === 'g') parsePax(buffer.subarray(0, size), globalPax);
 				else if (header === 'x')
 					({ path: longName, size: paxSize, lastModified: paxModified } = parsePax(buffer.subarray(0, size)));
@@ -172,7 +174,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 				expected = 512;
 				continue;
 			}
-			let path = string(buffer, 0, 100);
+			let path = string(buffer, 0, 100, pathDecoder);
 			if (path) {
 				const type = string(buffer, 156, 1);
 				const regular = isRegular(type);
@@ -186,7 +188,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 					string(buffer, 257, 6) === 'ustar' &&
 					string(buffer, 263, 2) === '00'
 				) {
-					const prefix = string(buffer, 345, 155);
+					const prefix = string(buffer, 345, 155, pathDecoder);
 					if (prefix) path = prefix + '/' + path;
 				}
 				if (/(^|[\\/])\.\.([\\/]|$)/.test(path))

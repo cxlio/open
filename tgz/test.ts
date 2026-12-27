@@ -185,6 +185,36 @@ export default spec('tgz', it => {
 		return tar;
 	};
 
+	for (const [name, extract] of [
+		['untar', untar],
+		['fragmented untarStream', (tar: Uint8Array) => untarStream(chunksOf(tar, 2))],
+	] as const) {
+		it.should(`distinguish names starting with U+FEFF with ${name}`, async a => {
+			const files = await extract(namedTar('a.txt', '\uFEFFa.txt'));
+			a.equalValues(files.map(f => [f.path, ...f.content]), [
+				['a.txt', 97], ['\uFEFFa.txt', 98],
+			]);
+		});
+
+		it.should(`retain an empty file named only U+FEFF with ${name}`, async a => {
+			const tar = namedTar('\uFEFF', 'after');
+			tar.set(encoder.encode('00000000000'), 124);
+			tar.copyWithin(512, 1024);
+			const files = await extract(tar);
+			a.equalValues(files.map(f => [f.path, ...f.content]), [
+				['\uFEFF'], ['after', 98],
+			]);
+		});
+
+		it.should(`preserve leading U+FEFF in USTAR prefixes and GNU long names with ${name}`, async a => {
+			const long = '\uFEFF' + 'x'.repeat(110);
+			const prefixed = await extract(configTar('\uFEFFdir'));
+			const extended = await extract(paxTar(long + '\0', 'L', namedTar('short')));
+			a.equal(prefixed[0]?.path, '\uFEFFdir/config.json');
+			a.equal(extended[0]?.path, long);
+		});
+	}
+
 	const binaryTar = (size: number) => {
 		const offset = 512 + Math.ceil(size / 512) * 512;
 		const sentinel = configTar('sentinel');

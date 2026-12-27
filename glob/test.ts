@@ -36,6 +36,25 @@ export default spec('glob', s => {
 		return list.filter(i => regex.test(i));
 	}
 
+	s.test('stars before grouped extensions exclude dotfiles', a => {
+		const visible = ['app/prod.env', 'key.pem'];
+		const files = ['.env', 'app/.env', 'app/.pem', 'app/.prod.env', ...visible];
+		for (const options of [undefined, { gitignore: true }]) {
+			for (const pattern of [
+				['**/*.env', '**/*.pem'],
+				'**/*{.env,.pem}',
+				'**/*{.pem,.env}',
+				'**/*@(.env|.pem)',
+				'**/*@(.pem|.env)',
+			]) {
+				const regex = globToRegex(pattern, options);
+				a.equalValues(files.filter(file => regex.test(file)), visible);
+			}
+			isMatch(a, 'app/.env', '**/.env', options);
+			isMatch(a, 'app/README', '**/*{README,.env}', options);
+		}
+	});
+
 	s.test('empty prefixes and stars cannot expose a bare .env', a => {
 		const visible = ['foo.env', 'dev.env', 'app/dev.env', 'app/foo.v2.env'];
 		for (const options of [undefined, { gitignore: true }]) {

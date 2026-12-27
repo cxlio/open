@@ -638,13 +638,10 @@ function compilePositive(pattern: string, options: Options, negate: boolean): st
 			i++;
 			return;
 		}
-		if (directStart)
-			reStr +=
-				la === '.'
-					? '(?:[^./][^/]*)(?:/$)?'
-					: `(?:[^./][^/]*)${la ? '?(?:/$)?' : '/?'}`;
+		if (directStart && !la) reStr += '[^./][^/]*/?';
 		else {
-			if (groupEnd === i - 1) reStr += `(?:${segmentChar}[^/]*)?`;
+			if (directStart) reStr += segmentStar;
+			else if (groupEnd === i - 1) reStr += `(?:${segmentChar}[^/]*)?`;
 			else reStr += startsAlternative() ? segmentStar : '[^/]*';
 			reStr += la ? '(?:/$)?' : '/?';
 		}

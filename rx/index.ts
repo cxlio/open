@@ -567,8 +567,11 @@ export function concat(...observables: Observable<unknown>[]) {
 		let advancing = false;
 
 		function onComplete() {
-			innerSignal?.next();
-			if (!advancing) advance();
+			try {
+				innerSignal?.next();
+			} finally {
+				if (!advancing) advance();
+			}
 		}
 
 		function advance() {

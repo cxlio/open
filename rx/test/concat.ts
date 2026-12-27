@@ -1,5 +1,5 @@
 import { cold, expectLog } from './util.js';
-import { Observable, Subject, concat, of, throwError } from '../index.js';
+import { Observable, Subject, type Subscriber, concat, of, throwError } from '../index.js';
 import { spec } from '@cxl/spec';
 
 export default spec('concat', it => {
@@ -36,6 +36,63 @@ export default spec('concat', it => {
 		a.equal(subscriptions, 0);
 		pending.complete();
 		a.equal(subscriptions, 2);
+	});
+
+	it.should('advance when deferred completion cleanup throws', a => {
+		const failure = new Error('cleanup');
+		const values: number[] = [];
+		let finish!: () => void;
+		let cleanups = 0;
+		let subscriptions = 0;
+		let errors = 0;
+		let completions = 0;
+		let caught: unknown;
+		const first = new Observable<number>(subscriber => {
+			finish = subscriber.complete;
+			subscriber.signal.subscribe(() => {
+				cleanups++;
+				throw failure;
+			});
+			subscriber.next(1);
+		});
+		const tail = new Observable<number>(subscriber => {
+			subscriptions++;
+			subscriber.next(2);
+			subscriber.complete();
+		});
+		const sub = concat(first, tail).subscribe({
+			next: value => values.push(value),
+			error: () => errors++,
+			complete: () => completions++,
+		});
+
+		try {
+			finish();
+		} catch (err) {
+			caught = err;
+		}
+		a.equal(caught, failure);
+		a.equal(cleanups, 1);
+		a.equal(subscriptions, 1);
+		a.equalValues(values, [1, 2]);
+		a.equal(errors, 0);
+		a.equal(completions, 1);
+		a.ok((sub as Subscriber<number>).closed);
+	});
+
+	it.should('skip the tail when cleanup cancels the subscription', a => {
+		let finish!: () => void;
+		let subscriptions = 0;
+		const first = new Observable<number>(subscriber => {
+			finish = subscriber.complete;
+			subscriber.signal.subscribe(() => sub.unsubscribe());
+		});
+		const tail = new Observable<number>(() => subscriptions++);
+		const sub = concat(first, tail).subscribe();
+
+		finish();
+		a.ok((sub as Subscriber<number>).closed);
+		a.equal(subscriptions, 0);
 	});
 
 	it.should('skip later sources after error or cancellation', a => {

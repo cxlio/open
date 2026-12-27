@@ -110,45 +110,36 @@ function globToRegexString(
 
 	if (!len) return '[\\s\\S]*';
 
-	function negatesBracket(start: number) {
-		return gitignore && (glob[start] === '!' || glob[start] === '^');
+	function scanBracket(start: number) {
+		const negated = gitignore && (glob[start] === '!' || glob[start] === '^');
+		if (negated) start++;
+		let slash = -1;
+		let end = start;
+		for (; end < len; end++) {
+			if (glob[end] === ']' && end !== start && glob[end - 1] !== '\\') break;
+			if (glob[end] === '/') slash = end;
+		}
+		return { start, end, negated, slash };
 	}
 
-	function matchBrackets(start: number) {
-		const negated = negatesBracket(start);
+	function matchBrackets(index: number) {
+		const { start, end, negated, slash } = scanBracket(index);
 		const excludesSlash = negated || glob[start] === '^';
-		if (negated) start++;
-		let result = negated ? '^' : '';
-		let hasSlash = false;
-		let a: number;
+		if (slash !== -1 && !excludesSlash) lastSeparator = slash;
+		if (end === len && negated && glob[start] === ']')
+			return [end, '(?!)'] as const;
 
-		for (a = start; a < len; a++) {
-			const ch = glob[a];
-			if (ch === ']' && glob[a - 1] !== '\\') {
-				if (a === start) result += '\\]';
-				else {
-					result += ']';
-					if (glob[a + 1] === '+') {
-						if (excludesSlash && !hasSlash)
-							return [a + 1, `${reStr}(?:(?!/)[${result})+`] as const;
-						result += '+';
-						a++;
-					}
-					break;
-				}
-			} else {
-				if (ch === '/') {
-					hasSlash = true;
-					if (!excludesSlash) lastSeparator = a;
-				}
-				result += ch;
-			}
-		}
+		const literal = glob[start] === ']' ? '\\' : '';
+		const result = `[${negated ? '^' : ''}${literal}${glob.slice(start, end + 1)}`;
+		const repeated = glob[end + 1] === '+';
+		if (repeated && excludesSlash && slash === -1)
+			return [end + 1, `${reStr}(?:(?!/)${result})+`] as const;
 
-		if (a === len && negated && glob[start] === ']')
-			return [a, '(?!)'] as const;
-
-		return [a, `${reStr}${hasSlash ? '' : '(?!/)'}[${result}`] as const;
+		const prefix = slash === -1 ? '(?!/)' : '';
+		return [
+			repeated ? end + 1 : end,
+			`${reStr}${prefix}${result}${repeated ? '+' : ''}`,
+		] as const;
 	}
 
 	function matchParens(start: number) {
@@ -159,13 +150,12 @@ function globToRegexString(
 		if (!inParens) {
 			let foundClosing = false;
 			let quoted = false;
-			for (let a = start + 1; a < len; a++) {
+			let a = start;
+			while (++a < len) {
 				if (glob[a] === '\\') a++;
 				else if (glob[a] === '"') quoted = !quoted;
-				else if (!quoted && glob[a] === '[') {
-					a += negatesBracket(a + 1) ? 3 : 2;
-					while (a < len && (glob[a] !== ']' || glob[a - 1] === '\\')) a++;
-				} else if (!quoted && glob[a] === ')') {
+				else if (!quoted && glob[a] === '[') a = scanBracket(a + 1).end;
+				else if (!quoted && glob[a] === ')') {
 					foundClosing = true;
 					inParens++;
 					break;

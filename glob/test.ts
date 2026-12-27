@@ -1168,6 +1168,22 @@ export default spec('glob', s => {
 		}
 	});
 
+	s.test('group lookahead skips quotes through the end of a class', a => {
+		for (const options of [undefined, { gitignore: true }]) {
+			for (const pattern of ['([]"]|x)', '([\\]"]|x)']) {
+				isMatch(a, ']', pattern, options);
+				isMatch(a, '"', pattern, options);
+				isMatch(a, 'x', pattern, options);
+				isNotMatch(a, 'y', pattern, options);
+			}
+		}
+		for (const pattern of ['([!]"]|x)', '([^]"]|x)']) {
+			isMatch(a, 'y', pattern, { gitignore: true });
+			isNotMatch(a, ']', pattern, { gitignore: true });
+			isNotMatch(a, '"', pattern, { gitignore: true });
+		}
+	});
+
 	s.test('brackets', a => {
 		a.test('quoted route brackets match literally', a => {
 			const quoted = 'app/"[id]"/*.tsx';

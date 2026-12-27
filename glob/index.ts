@@ -191,7 +191,7 @@ function globToRegexString(
 	type Replacement = { start: number; end: number; replacement: string };
 	const directorySeparators: Replacement[] = [];
 	let directoryEnd = -2;
-	const pendingStars: Replacement[] = [];
+	const pendingTerminals: (Replacement & { segmentEnd?: boolean })[] = [];
 	let modifierIndex = -2;
 	let groupEnd = -2;
 
@@ -204,7 +204,7 @@ function globToRegexString(
 	function openGroup() {
 		groupBoundaries.push({
 			boundary: currentBoundary(modifierIndex === i - 1 ? i - 1 : i),
-			pending: pendingStars.length,
+			pending: pendingTerminals.length,
 			directories: true,
 			separatorStart: directorySeparators.length,
 		});
@@ -243,7 +243,13 @@ function globToRegexString(
 		const group = groupBoundaries.pop();
 		if (!group) return;
 		const continued = next && !endsAlternative(next);
-		if (continued) pendingStars.length = group.pending;
+		if (continued) {
+			if (next === '/' && pendingTerminals.length > group.pending) {
+				const boundaries = pendingTerminals.slice(group.pending).filter(r => r.segmentEnd);
+				reStr = applyReplacements(boundaries);
+			}
+			pendingTerminals.length = group.pending;
+		}
 		if (required && group.directories && recordDirectoryEnd()) {
 			directoryEnd = i;
 			if (!continued) return;
@@ -400,10 +406,16 @@ function globToRegexString(
 					inParens--;
 					closeGroup(la, mod === '' || mod === '+');
 					if (typeof mod === 'number') {
-						const sep = isEndOfPath(i) ? '(?:/|$)' : '';
+						reStr += ')';
+						const replacement = '(?:/|$)';
+						if (!la || la === '/') reStr += replacement;
+						else if (endsAlternative(la)) {
+							const start = reStr.length;
+							pendingTerminals.push({ start, end: start, replacement, segmentEnd: true });
+						}
 						const wildcard =
 							lastSeparator >= mod ? '[\\s\\S]*' : '[^/]*';
-						reStr += `)${sep})${wildcard})`;
+						reStr += `)${wildcard})`;
 					} else if (mod === '^*') reStr += isEndOfPath(i) ? ')+' : ')*';
 					else reStr += `)${mod}`;
 				} else {
@@ -507,7 +519,7 @@ function globToRegexString(
 	}
 
 	function groupAlternatives() {
-		const result = applyReplacements(pendingStars);
+		const result = applyReplacements(pendingTerminals);
 		return hasTopLevelAlternation ? `(?:${result})` : result;
 	}
 
@@ -536,7 +548,7 @@ function globToRegexString(
 				const start = reStr.length;
 				reStr += '(?:[^/.][^/]*(?:/|$))*';
 				if (directoryOnly)
-					pendingStars.push({ start, end: reStr.length, replacement: directoryGlobstar });
+					pendingTerminals.push({ start, end: reStr.length, replacement: directoryGlobstar });
 			}
 			i += 2;
 			return;
@@ -551,7 +563,7 @@ function globToRegexString(
 				? `(?:[^./][^/]*)${next ? '?(?:/$)?' : '/?'}`
 				: `[^/]*${next ? '(?:/$)?' : '/?'}`;
 			if (terminal)
-				pendingStars.push({
+				pendingTerminals.push({
 					start,
 					end: reStr.length,
 					replacement: (root ? '/?' : '') + terminalGlobstar,

@@ -100,6 +100,31 @@ export default spec('glob', s => {
 		isNotMatch(a, 'rx/test/unit/file.ts', directory);
 	});
 
+	s.test('terminal negative extglobs match like arrays in either order', a => {
+		for (const options of [undefined, { gitignore: true }]) {
+			for (const [readme, ...patterns] of [
+				['README', 'src/!(index.ts)|README', 'README|src/!(index.ts)'],
+				['src/README', 'src/{!(index.ts),README}', 'src/{README,!(index.ts)}'],
+			] as const) {
+				const branches = ['src/!(index.ts)', readme];
+				for (const pattern of [branches, ...patterns]) {
+					for (const path of ['src/index.tsx', 'src/index.ts.map', 'src/main.ts', readme])
+						isMatch(a, path, pattern, options);
+					isNotMatch(a, 'src/index.ts', pattern, options);
+					isNotMatch(a, 'src/lib/a.ts', pattern, options);
+				}
+			}
+			for (const pattern of ['rx/!(index).ts', 'rx/{!(index),other}.ts', 'rx/(!(index)|other).ts']) {
+				isNotMatch(a, 'rx/indexed.ts', pattern, options);
+				isMatch(a, 'rx/main.ts', pattern, options);
+			}
+			const directory = 'rx/{!(index),other}/file.ts';
+			isMatch(a, 'rx/indexed/file.ts', directory, options);
+			isNotMatch(a, 'rx/index/file.ts', directory, options);
+			isNotMatch(a, 'rx/indexed,ts', 'rx/!(index),ts', options);
+		}
+	});
+
 	s.test('negative extglobs distinguish excluded slashes from separators', a => {
 		for (const options of [undefined, { gitignore: true }]) {
 			const patterns = ['rx/!([^/]*x).ts', 'rx/!(@([^/]*x)).ts'];

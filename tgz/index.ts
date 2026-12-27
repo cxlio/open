@@ -7,6 +7,12 @@ export interface Output extends Header {
 	content: Uint8Array;
 }
 
+function headerType(buffer: Uint8Array) {
+	const type = string(buffer, 156, 1);
+	if (type === 'S') throw new Error('Unsupported GNU sparse file');
+	return type;
+}
+
 function isRegular(type: string) {
 	return type === '0' || type === '' || type === '7';
 }
@@ -198,8 +204,11 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 			validateChecksum(buffer);
 			let path = string(buffer, 0, 100, pathDecoder);
 			if (path) {
-				const type = string(buffer, 156, 1);
-				if (type === 'S') throw new Error('Unsupported GNU sparse file');
+				const type = headerType(buffer);
+				if (type === 'V') {
+					buffer = buffer.subarray(512);
+					continue;
+				}
 				const regular = isRegular(type);
 				size = entrySize(buffer, regular);
 				if (longName) {

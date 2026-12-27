@@ -350,6 +350,34 @@ export default spec('tgz', it => {
 		['tgz', (tar: Uint8Array) =>
 			tgz(chunksOf(tar, 137).pipeThrough(new CompressionStream('gzip')))],
 	] as const) {
+		it.should(`skip GNU volume labels via ${name}`, async a => {
+			const control = namedTar('first', 'second');
+			const second = control.subarray(1024);
+			second.set(encoder.encode('00000000042'), 136);
+			checksum(second);
+			const tar = new Uint8Array(512 + control.length);
+			tar.set(encoder.encode('release'));
+			tar[156] = 'V'.charCodeAt(0);
+			tar.set(encoder.encode('ustar  '), 257);
+			checksum(tar);
+			tar.set(control, 512);
+
+			const entries = async (data: Uint8Array) =>
+				(await extract(data)).map(f => [f.path, f.lastModified.getTime(), ...f.content]);
+			const expected = await entries(control);
+			a.equal(expected.length, 2);
+			a.equalValues(await entries(tar), expected);
+
+			tar[0] = 65;
+			const damaged = await extract(tar).catch((e: unknown) => e);
+			a.ok(damaged instanceof Error && damaged.message === 'Invalid tar header checksum');
+
+			control.fill(0, 124, 136);
+			checksum(control);
+			const invalid = await extract(control).catch((e: unknown) => e);
+			a.ok(invalid instanceof Error && invalid.message === 'Invalid entry content size');
+		});
+
 		it.should(`reject damaged tar headers via ${name}`, async a => {
 			const tar = namedTar('first', 'second');
 			const files = await extract(tar);

@@ -427,6 +427,26 @@ export default spec('glob', s => {
 		isNotMatch(a, 'rx/app/dist', 'app/dist', options);
 	});
 
+	s.test('gitignore matches directory descendants across line breaks', a => {
+		const options = { gitignore: true };
+		for (const br of ['\n', '\r', '\u2028', '\u2029']) {
+			for (const child of ['a' + br + 'b.js', 'a' + br + 'b/c.js']) {
+				for (const pattern of ['dist', 'dist/', '/dist/']) {
+					isMatch(a, 'dist/' + child, pattern, options);
+					isNotMatch(a, 'dist/' + child, '!' + pattern, options);
+					isNotMatch(a, 'dist-old/' + child, pattern, options);
+					isMatch(a, 'dist-old/' + child, '!' + pattern, options);
+				}
+				for (const pattern of ['dist', 'dist/', '!/dist/'])
+					isMatch(a, 'app/dist/' + child, pattern, options);
+				for (const pattern of ['!dist', '!dist/', '/dist/'])
+					isNotMatch(a, 'app/dist/' + child, pattern, options);
+			}
+		}
+		isNotMatch(a, 'dist/a.js', 'dist');
+		isNotMatch(a, 'dist/a.js', 'dist', { matchBase: true });
+	});
+
 	s.test('gitignore', a => {
 		const options = { gitignore: true };
 		isMatch(a, 'dist', 'dist/', options);

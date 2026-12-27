@@ -353,7 +353,49 @@ export default spec('tgz', it => {
 	const extractors = (tar: Uint8Array) =>
 		adapters.map(([, extract]) => () => extract(tar));
 
+	it.should('propagate stream and gzip failures after the end marker', async a => {
+		const failure = new Error('input failed');
+		const stream = new ReadableStream<Uint8Array>({
+			start(controller) { controller.enqueue(new Uint8Array(1024)); },
+			pull(controller) { controller.error(failure); },
+		});
+		a.ok(await untarStream(stream).catch((e: unknown) => e) === failure);
+		a.equal(stream.locked, false);
+
+		const compressed = chunksOf(new Uint8Array(32768), 137)
+			.pipeThrough(new CompressionStream('gzip'));
+		const gzip = new Uint8Array(await new Response(compressed).arrayBuffer());
+		const error = await tgz(chunksOf(gzip.slice(0, -1), 17)).catch((e: unknown) => e);
+		a.ok(error instanceof Error);
+	});
+
 	for (const [name, extract] of adapters) {
+		it.should(`stop at two zero headers via ${name}`, async a => {
+			const first = namedTar('README.md');
+			const second = namedTar('package.json');
+			const tar = new Uint8Array(first.length + second.length);
+			tar.set(first);
+			tar.set(second, first.length);
+			const entries = async () => (await extract(tar)).map(f => [f.path, ...f.content]);
+			a.equalValues(await entries(), [['README.md', 97]]);
+			tar[first.length] = 0;
+			a.equalValues(await entries(), [['README.md', 97]]);
+			tar.set(second, first.length - 512);
+			a.equalValues(await entries(), [['README.md', 97], ['package.json', 97]]);
+		});
+
+		it.should(`keep two zero blocks in file content via ${name}`, async a => {
+			const tar = new Uint8Array(3584);
+			tar.set(namedTar('zeros').subarray(0, 512));
+			tar.set(encoder.encode('00000002000'), 124);
+			checksum(tar);
+			tar.set(namedTar('next'), 1536);
+			const files = await extract(tar);
+			a.equalValues(files.map(f => f.path), ['zeros', 'next']);
+			a.equal(files[0]?.content.length, 1024);
+			a.ok(files[0]?.content.every(byte => !byte));
+		});
+
 		it.should(`skip GNU volume labels via ${name}`, async a => {
 			const control = namedTar('first', 'second');
 			const second = control.subarray(1024);

@@ -21,11 +21,11 @@ function isMetadata(type: string) {
 	return type === 'L' || type === 'K' || type === 'x' || type === 'g';
 }
 
-function validateChecksum(buffer: Uint8Array) {
+function hasValidHeader(buffer: Uint8Array) {
 	let sum = 8 * 32;
 	for (let i = 0; i < 148; i++) sum += buffer[i] ?? 0;
 	for (let i = 156; i < 512; i++) sum += buffer[i] ?? 0;
-	if (sum === 8 * 32 && !buffer.subarray(148, 156).some(Boolean)) return;
+	if (sum === 8 * 32 && !buffer.subarray(148, 156).some(Boolean)) return false;
 
 	let i = 148;
 	while (i < 156 && buffer[i] === 32) i++;
@@ -39,6 +39,7 @@ function validateChecksum(buffer: Uint8Array) {
 	while (i < 156 && (buffer[i] === 32 || buffer[i] === 0)) i++;
 	if (i !== 156 || stored !== sum)
 		throw new Error('Invalid tar header checksum');
+	return true;
 }
 
 function pad512(n: number) {
@@ -150,9 +151,10 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 	let paxModified: Date | undefined;
 	const globalPax: { mtime?: Date } = {};
 	let needsMember = false;
+	let zeroBlocks = 0;
 
-	function checkEnd(block?: Uint8Array) {
-		if (needsMember && !block?.subarray(0, 512).some(byte => byte !== 0)) throw new Error('Truncated tar header');
+	function checkEnd() {
+		if (needsMember) throw new Error('Truncated tar header');
 	}
 
 	function entrySize(buffer: Uint8Array, regular: boolean) {
@@ -184,6 +186,20 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 		return paxModified ?? new Date(globalPax.mtime ?? headerTime(buffer));
 	}
 
+	function hasPrefix(buffer: Uint8Array) {
+		return buffer[345] && string(buffer, 257, 6) === 'ustar' &&
+			string(buffer, 263, 2) === '00';
+	}
+
+	function readPath(buffer: Uint8Array) {
+		if (hasValidHeader(buffer)) {
+			zeroBlocks = 0;
+			return string(buffer, 0, 100, pathDecoder);
+		}
+		checkEnd();
+		return ++zeroBlocks === 2 ? undefined : '';
+	}
+
 	function consume(buffer: Uint8Array, assembled?: Uint8Array) {
 		while (buffer.length >= expected) {
 			if (header) {
@@ -201,8 +217,8 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 				expected = 512;
 				continue;
 			}
-			validateChecksum(buffer);
-			let path = string(buffer, 0, 100, pathDecoder);
+			let path = readPath(buffer);
+			if (path === undefined) return buffer.subarray(buffer.length);
 			if (path) {
 				const type = headerType(buffer);
 				if (type === 'V') {
@@ -214,12 +230,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 				if (longName) {
 					path = longName;
 					longName = undefined;
-				} else if (
-					regular &&
-					buffer[345] &&
-					string(buffer, 257, 6) === 'ustar' &&
-					string(buffer, 263, 2) === '00'
-				) {
+				} else if (regular && hasPrefix(buffer)) {
 					const prefix = string(buffer, 345, 155, pathDecoder);
 					if (prefix) path = prefix + '/' + path;
 				}
@@ -239,7 +250,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 					else if (type === 'D') header = type;
 				}
 				if (header) expected = pad512(size);
-			} else checkEnd(buffer);
+			}
 			buffer = buffer.subarray(512);
 		}
 		return buffer;
@@ -295,7 +306,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 				consume(joined, header && size === expected ? joined : undefined);
 				buffer = buffer.subarray(needed);
 			}
-			save(consume(buffer));
+			if (zeroBlocks < 2) save(consume(buffer));
 		}
 	} catch (error) {
 		void reader.cancel(error).catch(() => undefined);

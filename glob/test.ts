@@ -621,6 +621,19 @@ export default spec('glob', s => {
 		isNotMatch(a, 'app/""/a.js', '""', options);
 	});
 
+	s.test('partially quoted gitignore names match literal ancestors', a => {
+		const options = { gitignore: true };
+		for (const pattern of ['build-"[dev]"', '"build-[dev]"', 'build-\\[dev\\]']) {
+			isMatch(a, 'pkg/build-[dev]', pattern, options);
+			isMatch(a, 'pkg/build-[dev]/x', pattern, options);
+			isNotMatch(a, 'pkg/build-[dev]-old/x', pattern, options);
+			isNotMatch(a, 'pkg/build-[dev]/x', '!' + pattern, options);
+			isNotMatch(a, 'pkg/build-[dev]/x', pattern, { matchBase: true });
+		}
+		isMatch(a, 'pkg/build-[dev]-v1/x', 'build-"[dev]"-"v1"', options);
+		isNotMatch(a, 'pkg/build-[dev]/x', 'build-"[dev]"*', options);
+	});
+
 	s.test('gitignore wildcards and internal slashes still match full endings', a => {
 		const options = { gitignore: true };
 		isMatch(a, 'rx/a.log', '*.log', options);

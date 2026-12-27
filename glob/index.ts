@@ -118,10 +118,7 @@ function compileAlternatives(
 
 function isBareLiteral(glob: string, hasRange: boolean) {
 	if (hasRange) return false;
-	return (
-		/^(?:[^/\\*?[(|{"]|\\[^/0-9])*$/.test(glob) ||
-		/^"(?:[^/\\"]|\\[^/0-9])+"$/.test(glob)
-	);
+	return /^(?:[^/\\*?[(|{"]|\\[^/0-9]|"(?:[^/\\"]|\\[^/0-9])+")*$/.test(glob);
 }
 
 function compilePositive(

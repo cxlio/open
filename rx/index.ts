@@ -881,7 +881,13 @@ export function switchMap<T>(project: (val: T) => ObservableInput<unknown>) {
 					previous?.next();
 					if (signal.closed) return;
 
-					const input = project(val);
+					let input: ObservableInput<unknown>;
+					try {
+						input = project(val);
+					} catch (error) {
+						if (!completed) throw error;
+						return subscriber.error(error);
+					}
 					if (active !== signal || subscriber.closed)
 						return discardInput(input);
 
@@ -948,7 +954,13 @@ export function mergeMap<T, T2>(project: (val: T) => ObservableInput<T2>) {
 					if (subscriber.closed) return;
 					const inner = new Signal();
 					active.add(inner);
-					const input = project(val);
+					let input: ObservableInput<T2>;
+					try {
+						input = project(val);
+					} catch (error) {
+						if (active.has(signal)) throw error;
+						return subscriber.error(error);
+					}
 					if (inner.closed) return discardInput(input);
 					from(input).subscribe({
 						next: subscriber.next,
@@ -1084,7 +1096,13 @@ export function exhaustMap<T, T2>(project: (value: T) => ObservableInput<T2>) {
 						current?.next();
 					});
 				}
-				const input = project(val);
+				let input: ObservableInput<T2>;
+				try {
+					input = project(val);
+				} catch (error) {
+					if (!sourceCompleted) throw error;
+					return subscriber.error(error);
+				}
 				if (subscriber.closed) return discardInput(input);
 				from(input).subscribe({
 					next: subscriber.next,

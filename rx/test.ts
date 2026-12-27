@@ -33,6 +33,7 @@ import mergeSuite from './test/merge.js';
 import switchMapSuite from './test/switchMap.js';
 import reduceSuite from './test/reduce.js';
 import mergeMapSuite from './test/mergeMap.js';
+import projectionSuite from './test/projection.js';
 import takeSuite from './test/take.js';
 import publishLast from './test/publishLast.js';
 import finalizeSuite from './test/finalize.js';
@@ -80,6 +81,7 @@ export default spec('rx', suite => {
 		exhaustMapSuite,
 		mergeSuite,
 		mergeMapSuite,
+		projectionSuite,
 		orderedSubjectSuite,
 		intervalSuite,
 		debounceTimeSuite,

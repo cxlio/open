@@ -743,7 +743,7 @@ function compilePositive(
 
 	// --- gitignore postprocessing / anchoring ---
 	const effectiveMatchBase =
-		!!matchBase || (gitignore && !anchoredToRoot && !glob.includes('/'));
+		!anchoredToRoot && (matchBase || (gitignore && !glob.includes('/')));
 
 	const prefix = effectiveMatchBase
 		? negate

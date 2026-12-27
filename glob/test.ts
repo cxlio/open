@@ -486,6 +486,18 @@ export default spec('glob', s => {
 		isNotMatch(a, 'app/config.json', 'config.json');
 	});
 
+	s.test('gitignore root anchors take precedence over matchBase', a => {
+		const options = { gitignore: true, matchBase: true };
+		isMatch(a, 'README.md', '/README.md', options);
+		isNotMatch(a, 'rx/README.md', '/README.md', options);
+		isNotMatch(a, 'README.md', '!/README.md', options);
+		isMatch(a, 'rx/README.md', '!/README.md', options);
+		isMatch(a, 'build/index.ts', '/build/', options);
+		isNotMatch(a, 'pkg/build/index.ts', '/build/', options);
+		isMatch(a, 'README.md', 'README.md', options);
+		isMatch(a, 'rx/README.md', 'README.md', options);
+	});
+
 	s.test('leading bang parity preserves dot filtering and root anchoring', a => {
 		for (let count = 0; count <= 4; count++) {
 			const prefix = '!'.repeat(count);

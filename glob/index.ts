@@ -16,14 +16,20 @@ export interface Options {
 }
 
 function prepareGlob(glob: string, gitignore: boolean | undefined) {
+	let bangs = 0;
+	if (!glob.startsWith('!(')) {
+		while (glob[bangs] === '!') bangs++;
+	}
+	const negate = bangs % 2 === 1;
+	glob = glob.slice(bangs);
 	if (!gitignore)
-		return { glob, anchoredToRoot: false, dirOnly: false, matchesNothing: false };
+		return { glob, negate, anchoredToRoot: false, dirOnly: false, matchesNothing: negate && !glob };
 	if (glob[0] === '#' && glob[1] !== '\\')
-		return { glob, anchoredToRoot: false, dirOnly: false, matchesNothing: true };
+		return { glob, negate, anchoredToRoot: false, dirOnly: false, matchesNothing: true };
 	while (glob.length > 0 && glob.endsWith(' ') && !glob.endsWith('\\ '))
 		glob = glob.slice(0, -1);
 	if (/^\/*$/.test(glob))
-		return { glob, anchoredToRoot: false, dirOnly: false, matchesNothing: true };
+		return { glob, negate, anchoredToRoot: false, dirOnly: false, matchesNothing: true };
 	glob = glob.replace(/\\ $/, ' ');
 
 	const anchoredToRoot = glob.startsWith('/');
@@ -31,7 +37,7 @@ function prepareGlob(glob: string, gitignore: boolean | undefined) {
 	const dirOnly = glob.endsWith('/');
 	if (dirOnly) glob = glob.slice(0, -1);
 
-	return { glob, anchoredToRoot, dirOnly, matchesNothing: false };
+	return { glob, negate, anchoredToRoot, dirOnly, matchesNothing: false };
 }
 
 /*
@@ -46,12 +52,11 @@ function prepareGlob(glob: string, gitignore: boolean | undefined) {
 function globToRegexString(
 	glob: string,
 	{ matchBase, gitignore }: Options = {},
-	inNegation = false,
 ): string {
 	const prepared = prepareGlob(glob, gitignore);
 	if (prepared.matchesNothing) return '(?!)';
 	glob = prepared.glob;
-	const { anchoredToRoot, dirOnly } = prepared;
+	const { anchoredToRoot, dirOnly, negate } = prepared;
 
 	const len = glob.length;
 	let reStr = '';
@@ -190,24 +195,9 @@ function globToRegexString(
 				if (la === '(') {
 					reStr += '(?:(?!';
 					parensMod.push(i + 2);
-				} else if (glob[i - 1]) {
+				} else {
 					reStr += '\\!';
 					isStartOfPath = false;
-				} else {
-					let negate = true;
-					while (glob[i + 1] === '!') {
-						negate = !negate;
-						i++;
-					}
-					if (negate && i + 1 === len) return '(?!)';
-					if (negate) {
-						const positive = globToRegexString(
-							glob.slice(i + 1) + (dirOnly ? '/' : ''),
-							{ matchBase, gitignore },
-							true,
-						);
-						return `^(?:(?!${positive}).*)$`;
-					}
 				}
 				return true;
 			case '"':
@@ -466,10 +456,8 @@ function globToRegexString(
 		if (c === undefined) break;
 		const la = glob[i + 1];
 
-		const punctuation = parsePunctuation(c, la);
-		if (typeof punctuation === 'string') return punctuation;
 		if (
-			!punctuation &&
+			!parsePunctuation(c, la) &&
 			!parseModifier(c, la) &&
 			!parseGroup(c, la) &&
 			!parseSeparator(c, la)
@@ -489,7 +477,7 @@ function globToRegexString(
 		!!matchBase || (gitignore && !anchoredToRoot && !glob.includes('/'));
 
 	const prefix = effectiveMatchBase
-		? inNegation
+		? negate
 			? '(?:[\\s\\S]*/)?'
 			: '(?:^|/)'
 		: '^';
@@ -497,7 +485,8 @@ function globToRegexString(
 	const bareLiteral = gitignore && !/[/\\*?[(|{"]/.test(glob);
 	const suffix = dirOnly || bareLiteral ? '(?:/.*)?$' : '/?$';
 
-	return `${prefix}${groupAlternatives()}${suffix}`;
+	const positive = `${prefix}${groupAlternatives()}${suffix}`;
+	return negate ? `^(?:(?!${positive}).*)$` : positive;
 }
 
 /**

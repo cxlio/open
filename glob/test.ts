@@ -321,6 +321,25 @@ export default spec('glob', s => {
 		isNotMatch(a, 'app/config.json', 'config.json');
 	});
 
+	s.test('leading bang parity preserves dot filtering and root anchoring', a => {
+		for (let count = 0; count <= 4; count++) {
+			const prefix = '!'.repeat(count);
+			const positive = count % 2 ? isNotMatch : isMatch;
+			const negative = count % 2 ? isMatch : isNotMatch;
+			const pattern = prefix + '*.ts';
+			positive(a, 'main.ts', pattern);
+			negative(a, '.hidden.ts', pattern);
+			for (const options of [{ matchBase: true }, { gitignore: true }]) {
+				for (const dir of ['', 'src/']) {
+					positive(a, dir + 'main.ts', pattern, options);
+					negative(a, dir + '.hidden.ts', pattern, options);
+				}
+			}
+			positive(a, 'dist/a.js', prefix + '/dist/', { gitignore: true });
+			negative(a, 'pkg/dist/a.js', prefix + '/dist/', { gitignore: true });
+		}
+	});
+
 	s.test('leading ! inverts basename matches at any depth', a => {
 		const cases = [
 			['*.test.ts', 'x.test.ts', true],

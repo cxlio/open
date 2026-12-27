@@ -215,10 +215,43 @@ export default spec('tgz', it => {
 		['untar', untar],
 		['fragmented untarStream', (tar: Uint8Array) => untarStream(chunksOf(tar, 2))],
 	] as const) {
-		it.should(`distinguish names starting with U+FEFF with ${name}`, async a => {
-			const files = await extract(namedTar('a.txt', '\uFEFFa.txt'));
+		it.should(`reject invalid UTF-8 in effective filenames with ${name}`, async a => {
+			const collision = namedTar('a.txt', 'b.txt');
+			for (const [offset, byte] of [[0, 233], [1024, 232]] as const) {
+				collision[offset] = collision[offset + 512] = byte;
+				checksum(collision.subarray(offset));
+			}
+			const prefix = configTar('dir');
+			prefix[345] = 255;
+			checksum(prefix);
+			const long = paxTar('long', 'L');
+			long[512] = 255;
+			const pax = paxTar('10 path=a\n');
+			pax[520] = 255;
+			for (const tar of [collision, prefix, long, pax]) {
+				const error = await extract(tar).catch((e: unknown) => e);
+				a.ok(error instanceof Error && error.message === 'Invalid UTF-8 filename');
+			}
+		});
+
+		it.should(`ignore invalid metadata and truncated fallback names with ${name}`, async a => {
+			const fallback = namedTar('x'.repeat(100));
+			fallback[99] = 195;
+			checksum(fallback);
+			const pax = paxTar('10 note=a\n12 path=ok!\n', 'x', fallback);
+			pax[520] = 255;
+			for (const tar of [pax, paxTar('ok!\0', 'L', fallback)]) {
+				tar[0] = 255;
+				checksum(tar);
+				const files = await extract(tar);
+				a.equalValues(files.map(f => [f.path, ...f.content]), [['ok!', 97]]);
+			}
+		});
+
+		it.should(`distinguish literal U+FFFD and names starting with U+FEFF with ${name}`, async a => {
+			const files = await extract(namedTar('a.txt', '\uFEFFa.txt', '\uFFFDa.txt'));
 			a.equalValues(files.map(f => [f.path, ...f.content]), [
-				['a.txt', 97], ['\uFEFFa.txt', 98],
+				['a.txt', 97], ['\uFEFFa.txt', 98], ['\uFFFDa.txt', 99],
 			]);
 		});
 

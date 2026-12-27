@@ -53,18 +53,27 @@ function copy(data: Uint8Array) {
 	return result;
 }
 
+const decoder = new TextDecoder();
 const pathDecoder = new TextDecoder('utf-8', { ignoreBOM: true });
+const strictPathDecoder = new TextDecoder('utf-8', { ignoreBOM: true, fatal: true });
 
-function string(
-	buffer: Uint8Array,
-	start: number,
-	size: number,
-	decoder = new TextDecoder(),
-) {
+function decodePath(bytes: Uint8Array) {
+	try {
+		return strictPathDecoder.decode(bytes);
+	} catch {
+		throw new Error('Invalid UTF-8 filename');
+	}
+}
+
+function field(buffer: Uint8Array, start: number, size: number) {
 	const len = start + size;
 	let i = start;
 	while (i < len && buffer[i] !== 0) i++;
-	return decoder.decode(buffer.slice(start, i));
+	return buffer.subarray(start, i);
+}
+
+function string(buffer: Uint8Array, start: number, size: number) {
+	return decoder.decode(field(buffer, start, size));
 }
 
 function paxTime(value: string) {
@@ -76,8 +85,7 @@ function paxTime(value: string) {
 }
 
 function parsePax(data: Uint8Array, global?: { mtime?: Date }) {
-	const decoder = new TextDecoder();
-	let path: string | undefined;
+	let path: Uint8Array | undefined;
 	let size: number | undefined;
 	let lastModified: Date | undefined;
 	let start = 0;
@@ -101,7 +109,8 @@ function parsePax(data: Uint8Array, global?: { mtime?: Date }) {
 				global.mtime = paxTime(record.slice(6)) ?? global.mtime;
 		} else if (record.startsWith('GNU.sparse.')) {
 			throw new Error('Unsupported GNU PAX sparse file');
-		} else if (record.startsWith('path=')) path = record.slice(5);
+		} else if (record.startsWith('path='))
+			path = copy(data.subarray(data.indexOf(61, space + 1) + 1, end - 1));
 		else if (record === 'mtime=') lastModified = new Date(NaN);
 		else if (record.startsWith('mtime=')) lastModified = paxTime(record.slice(6));
 		else if (record.startsWith('size=')) {
@@ -146,7 +155,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 	const fragments: Uint8Array[] = [];
 	let pending = 0;
 	let tailUsed = 0;
-	let longName: string | undefined;
+	let longName: Uint8Array | undefined;
 	let paxSize: number | undefined;
 	let paxModified: Date | undefined;
 	const globalPax: { mtime?: Date } = {};
@@ -191,19 +200,23 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 			string(buffer, 263, 2) === '00';
 	}
 
-	function readPath(buffer: Uint8Array) {
-		if (hasValidHeader(buffer)) {
-			zeroBlocks = 0;
-			return string(buffer, 0, 100, pathDecoder);
+	function entryPath(buffer: Uint8Array, regular: boolean) {
+		const override = longName?.length ? longName : undefined;
+		longName = undefined;
+		const name = override ?? field(buffer, 0, 100);
+		let path = regular ? decodePath(name) : pathDecoder.decode(name);
+		if (!override && regular && hasPrefix(buffer)) {
+			path = decodePath(field(buffer, 345, 155)) + '/' + path;
 		}
-		checkEnd();
-		return ++zeroBlocks === 2 ? undefined : '';
+		if (/(^|[\\/])\.\.([\\/]|$)/.test(path))
+			throw new Error(`Invalid path: ${path}`);
+		return path;
 	}
 
 	function consume(buffer: Uint8Array, assembled?: Uint8Array) {
 		while (buffer.length >= expected) {
 			if (header) {
-				if (header === 'L') longName = string(buffer, 0, size, pathDecoder);
+				if (header === 'L') longName = copy(field(buffer, 0, size));
 				else if (header === 'g') parsePax(buffer.subarray(0, size), globalPax);
 				else if (header === 'x')
 					({ path: longName, size: paxSize, lastModified: paxModified } = parsePax(buffer.subarray(0, size)));
@@ -217,9 +230,14 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 				expected = 512;
 				continue;
 			}
-			let path = readPath(buffer);
-			if (path === undefined) return buffer.subarray(buffer.length);
-			if (path) {
+			if (!hasValidHeader(buffer)) {
+				checkEnd();
+				if (++zeroBlocks === 2) return buffer.subarray(buffer.length);
+				buffer = buffer.subarray(512);
+				continue;
+			}
+			zeroBlocks = 0;
+			if (buffer[0]) {
 				const type = headerType(buffer);
 				if (type === 'V') {
 					buffer = buffer.subarray(512);
@@ -227,16 +245,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 				}
 				const regular = isRegular(type);
 				size = entrySize(buffer, regular);
-				if (longName) {
-					path = longName;
-					longName = undefined;
-				} else if (regular && hasPrefix(buffer)) {
-					const prefix = string(buffer, 345, 155, pathDecoder);
-					if (prefix) path = prefix + '/' + path;
-				}
-				if (/(^|[\\/])\.\.([\\/]|$)/.test(path))
-					throw new Error(`Invalid path: ${path}`);
-
+				const path = entryPath(buffer, regular);
 				const lastModified = entryTime(buffer);
 
 				if (isMetadata(type)) {

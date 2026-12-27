@@ -542,6 +542,28 @@ export default spec('glob', s => {
 		isMatch(a, 'app/src/cache/a', 'cache/', options);
 	});
 
+	s.test('gitignore matches descendants of escaped literal names', a => {
+		const options = { gitignore: true };
+		for (const name of ['#cache', '!cache']) {
+			const pattern = '\\' + name;
+			for (const prefix of ['', 'pkg/']) {
+				const path = prefix + name;
+				isMatch(a, path, pattern, options);
+				isMatch(a, path + '/a.js', pattern, options);
+				isNotMatch(a, path + '/a.js', pattern + '*', options);
+			}
+			isNotMatch(a, name + '/a.js', pattern);
+			isNotMatch(a, 'pkg/' + name + '/a.js', pattern, { matchBase: true });
+		}
+		isNotMatch(a, '#cache-old/a.js', '\\#cache', options);
+		isNotMatch(a, '!cache2/a.js', '\\!cache', options);
+		isNotMatch(a, '#cache/a.js', '#cache', options);
+		isMatch(a, '#cache/a.js', '/\\#cache', options);
+		isNotMatch(a, 'pkg/#cache/a.js', '/\\#cache', options);
+		isNotMatch(a, 'pkg/#cache/a.js', '!\\#cache', options);
+		isMatch(a, '#cache-old/a.js', '!\\#cache', options);
+	});
+
 	s.test('gitignore skips comments even when a backslash follows #', a => {
 		const options = { gitignore: true };
 		for (const comment of ['#\\*.log', '#\\foo[']) {

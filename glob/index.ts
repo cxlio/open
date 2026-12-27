@@ -483,7 +483,7 @@ function globToRegexString(
 			: '(?:^|/)'
 		: '^';
 
-	const bareLiteral = gitignore && !/[/\\*?[(|{"]/.test(glob);
+	const bareLiteral = gitignore && /^(?:\\[#!])?[^/\\*?[(|{"]*$/.test(glob);
 	const suffix = dirOnly || bareLiteral ? '(?:/[\\s\\S]*)?$' : '/?$';
 
 	const positive = `${prefix}${groupAlternatives()}${suffix}`;

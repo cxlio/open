@@ -601,7 +601,8 @@ export function concat(...observables: Observable<unknown>[]) {
  */
 export function defer<T>(fn: () => Subscribable<T>) {
 	return new Observable<T>(subs => {
-		fn().subscribe(subs);
+		const subscription = fn().subscribe(subs);
+		subs.signal.subscribe(() => subscription.unsubscribe());
 	});
 }
 

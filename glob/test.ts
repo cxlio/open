@@ -422,6 +422,13 @@ export default spec('glob', s => {
 		isNotMatch(a, '/', '[!0-9]', options);
 	});
 
+	s.test('repeated caret-negated classes stay in one path segment', a => {
+		const pattern = 'rx/[^a]+.ts';
+		isMatch(a, 'rx/test.ts', pattern);
+		isNotMatch(a, 'rx/team.ts', pattern);
+		isNotMatch(a, 'rx/test/first.ts', pattern);
+	});
+
 	s.test('gitignore keeps repeated negated classes in one path segment', a => {
 		const options = { gitignore: true };
 		for (const pattern of ['rx/[!a]+.ts', 'rx/[^a]+.ts']) {

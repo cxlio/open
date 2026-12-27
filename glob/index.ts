@@ -80,7 +80,7 @@ function globToRegexString(
 				else {
 					result += ']';
 					if (glob[a + 1] === '+') {
-						if (negated && !hasSlash)
+						if (excludesSlash && !hasSlash)
 							return [a + 1, `${reStr}(?:(?!/)[${result})+`] as const;
 						result += '+';
 						a++;

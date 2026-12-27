@@ -372,6 +372,22 @@ function globToRegexString(
 		i += whole.length - 2;
 	}
 
+	function braceDelimiter() {
+		let quoted = false;
+		let a = i;
+		while (++a < len) {
+			const c = glob[a];
+			if (c === '\\') a++;
+			else if (c === '"') quoted = !quoted;
+			else if (!quoted) {
+				if (c === '}') break;
+				if (c === '[') a = scanBracket(a + 1).end;
+				else if (c === ',' || (c === '.' && glob[a + 1] === '.')) return a;
+			}
+		}
+		return -1;
+	}
+
 	function parseGroup(c: string, la: string | undefined) {
 		switch (c) {
 			case '(':
@@ -406,20 +422,13 @@ function globToRegexString(
 				isStartOfPath = false;
 				return true;
 			case '{': {
-				let found = false;
-				for (let a = i + 1; a < len && glob[a] !== '}'; a++)
-					if (
-						glob[a] === ',' ||
-						(glob[a] === '.' && glob[a + 1] === '.')
-					) {
-						inGroup++;
-						openGroup();
-						found = true;
-						reStr += '(?:';
-						if (glob[a] === '.') parseDecimalRange(a);
-						break;
-					}
-				if (!found) {
+				const delimiter = braceDelimiter();
+				if (delimiter !== -1) {
+					inGroup++;
+					openGroup();
+					reStr += '(?:';
+					if (glob[delimiter] === '.') parseDecimalRange(delimiter);
+				} else {
 					reStr += '\\{';
 					isStartOfPath = false;
 				}

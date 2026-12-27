@@ -1218,6 +1218,23 @@ export default spec('glob', s => {
 		}
 	});
 
+	s.test('brace lookahead ignores quoted delimiters', a => {
+		const alternatives = 'api/{"{id}",slug}/*.ts';
+		for (const options of [undefined, { gitignore: true }]) {
+			isMatch(a, 'api/{id}/a.ts', alternatives, options);
+			isMatch(a, 'api/slug/a.ts', alternatives, options);
+			isNotMatch(a, 'api/id/a.ts', alternatives, options);
+			for (const [pattern, name] of [
+				['api/{"id,slug"}/*.ts', 'id,slug'],
+				['api/{"1..3"}/*.ts', '1..3'],
+				['api/{"id\\",slug"}/*.ts', 'id",slug'],
+			] as const) {
+				isMatch(a, `api/{${name}}/a.ts`, pattern, options);
+				isNotMatch(a, `api/${name}/a.ts`, pattern, options);
+			}
+		}
+	});
+
 	s.test('quoted route parentheses match literally', a => {
 		const quoted = 'app/"(marketing)"/*.tsx';
 		const grouped = 'app/(marketing)/*.tsx';

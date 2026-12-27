@@ -53,11 +53,19 @@ export default spec('keyboard', s => {
 			a.equal(normalize('.'), '.');
 			a.equal(normalize('?'), 'shift+/');
 			a.equal(normalize('shift+/'), 'shift+/');
-			//a.equal(normalize('shift++'), 'shift+=');
 			a.equal(normalize('shift+?'), 'shift+/');
 			a.equal(normalize('ctrl+:'), 'ctrl+shift+;');
 			a.equal(normalize('ctrl+shift+?'), 'ctrl+shift+/');
 			a.equal(normalize(';'), ';');
+		});
+
+		it.should('normalize literal plus keys', a => {
+			a.equal(normalize('+'), 'shift+=');
+			a.equal(normalize('shift++'), 'shift+=');
+			a.equal(normalize('ctrl++'), 'ctrl+shift+=');
+			a.equal(normalize('ctrl++ x'), 'ctrl+shift+= x');
+			a.equal(normalize('x +'), 'x shift+=');
+			a.equal(normalize('+', { shiftMap: { '+': '1' } }), 'shift+1');
 		});
 
 		it.should('normalize special keys with modifiers', a => {
@@ -129,6 +137,23 @@ export default spec('keyboard', s => {
 			a.equal(result[0].ctrlKey, true);
 			a.equal(result[1].key, 'b');
 			a.equal(result[1].ctrlKey, true);
+		});
+
+		it.should('reset modifiers after a literal plus', (a: TestApi) => {
+			const result = parseKey('ctrl++ x', enUsKeyboardLayout);
+			a.equal(result.length, 2);
+			const [plus, x] = result;
+			a.assert(plus && x);
+			a.equal(plus.key, '=');
+			a.equal(plus.ctrlKey, true);
+			a.equal(plus.shiftKey, true);
+			a.equal(plus.altKey, false);
+			a.equal(plus.metaKey, false);
+			a.equal(x.key, 'x');
+			a.equal(x.ctrlKey, false);
+			a.equal(x.shiftKey, false);
+			a.equal(x.altKey, false);
+			a.equal(x.metaKey, false);
 		});
 
 		it.should('map mod key to the correct modifier', (a: TestApi) => {

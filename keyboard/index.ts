@@ -84,7 +84,7 @@ const navigator =
 
 const IS_MAC = /Mac|iPod|iPhone|iPad/;
 const PARSE_KEY =
-	/(shift|ctrl|control|alt|option|meta|command|cmd|mod|[^\s+]+)(\s*\+|\s)?/g;
+	/(shift|ctrl|control|alt|option|meta|command|cmd|mod|[^\s+]+|\+)([+\s])?/g;
 
 const SHIFT_MAP: Record<string, string | undefined> = {
 	'?': '/',

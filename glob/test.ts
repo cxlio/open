@@ -544,8 +544,13 @@ export default spec('glob', s => {
 
 	s.test('gitignore matches descendants of escaped literal names', a => {
 		const options = { gitignore: true };
-		for (const name of ['#cache', '!cache']) {
-			const pattern = '\\' + name;
+		for (const [pattern, name] of [
+			['\\#cache', '#cache'],
+			['\\!cache', '!cache'],
+			['\\#foo\\*', '#foo*'],
+			['\\!foo\\?', '!foo?'],
+			['foo\\ bar', 'foo bar'],
+		] as const) {
 			for (const prefix of ['', 'pkg/']) {
 				const path = prefix + name;
 				isMatch(a, path, pattern, options);
@@ -555,6 +560,12 @@ export default spec('glob', s => {
 			isNotMatch(a, name + '/a.js', pattern);
 			isNotMatch(a, 'pkg/' + name + '/a.js', pattern, { matchBase: true });
 		}
+		isNotMatch(a, '#foox/a', '\\#foo\\*', options);
+		isNotMatch(a, '!foox/a', '\\!foo\\?', options);
+		isMatch(a, 'foo bar/a', '/foo\\ bar', options);
+		isNotMatch(a, 'pkg/foo bar/a', '/foo\\ bar', options);
+		isNotMatch(a, 'pkg/#foo*/a', '!\\#foo\\*', options);
+		isMatch(a, 'pkg/#foox/a', '!\\#foo\\*', options);
 		isNotMatch(a, '#cache-old/a.js', '\\#cache', options);
 		isNotMatch(a, '!cache2/a.js', '\\!cache', options);
 		isNotMatch(a, '#cache/a.js', '#cache', options);

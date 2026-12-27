@@ -340,6 +340,19 @@ export default spec('glob', s => {
 		}
 	});
 
+	s.test('leading bangs invert matches across line breaks', a => {
+		for (const options of [undefined, { matchBase: true }, { gitignore: true }]) {
+			for (const path of ['a\nb.ts', 'a\nb.js', 'a\nb/c.ts', 'a\nb/c.js']) {
+				const matches = globToRegex('*.ts', options).test(path);
+				const positive = matches ? isMatch : isNotMatch;
+				const negative = matches ? isNotMatch : isMatch;
+				negative(a, path, '!*.ts', options);
+				positive(a, path, '!!*.ts', options);
+				negative(a, path, '!!!*.ts', options);
+			}
+		}
+	});
+
 	s.test('leading ! inverts basename matches at any depth', a => {
 		const cases = [
 			['*.test.ts', 'x.test.ts', true],

@@ -486,7 +486,7 @@ function globToRegexString(
 	const suffix = dirOnly || bareLiteral ? '(?:/.*)?$' : '/?$';
 
 	const positive = `${prefix}${groupAlternatives()}${suffix}`;
-	return negate ? `^(?:(?!${positive}).*)$` : positive;
+	return negate ? `^(?:(?!${positive})[\\s\\S]*)$` : positive;
 }
 
 /**

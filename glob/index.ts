@@ -40,6 +40,46 @@ function prepareGlob(glob: string, gitignore: boolean | undefined) {
 	return { glob, negate, anchoredToRoot, dirOnly, matchesNothing: false };
 }
 
+function digitRange(low: number, high: number) {
+	return low === high ? String(low) : `[${low}-${high}]`;
+}
+
+function boundedDigits(bound: string, lower: boolean) {
+	let length = bound.length;
+	while (length && bound[length - 1] === (lower ? '0' : '9')) length--;
+	let result = length < bound.length ? `[0-9]{${bound.length - length}}` : '';
+	for (let i = length - 1; i >= 0; i--) {
+		const digit = Number(bound[i]);
+		const remaining = bound.length - i - 1;
+		const low = lower ? digit + 1 : 0;
+		const high = lower ? 9 : digit - 1;
+		if (!remaining) result = digitRange(lower ? digit : 0, lower ? 9 : digit);
+		else if (low > high) result = digit + result;
+		else result = `(?:${digit}${result}|${digitRange(low, high)}[0-9]{${remaining}})`;
+	}
+	return result;
+}
+
+function fixedWidthRange(start: string, end: string) {
+	if (start === end) return start;
+
+	let i = 0;
+	while (start[i] === end[i]) i++;
+	const prefix = start.slice(0, i);
+	const low = Number(start[i]);
+	const high = Number(end[i]);
+	const remaining = start.length - i - 1;
+	if (!remaining) return prefix + digitRange(low, high);
+
+	const parts = [
+		low + boundedDigits(start.slice(i + 1), true),
+		high + boundedDigits(end.slice(i + 1), false),
+	];
+	if (high > low + 1)
+		parts.push(`${digitRange(low + 1, high - 1)}[0-9]{${remaining}}`);
+	return `${prefix}(?:${parts.join('|')})`;
+}
+
 /*
  * The `globToRegexString` function converts a single glob pattern into its equivalent
  * regular expression string. It supports advanced glob features like groups, ranges,
@@ -322,6 +362,26 @@ function globToRegexString(
 		}
 	}
 
+	function parseDecimalRange(dots: number) {
+		if (dots === i + 2 && glob[dots + 3] === '}') return;
+		const range = /^\{(\d+)\.\.(\d+)\}/.exec(glob.slice(i));
+		if (!range) return;
+		const [whole, start, end] = range;
+		if (!start || !end) return;
+		const min = start.length;
+		const max = end.length;
+		if (min === max) {
+			if (start > end) return;
+			reStr += fixedWidthRange(start, end);
+		} else {
+			if (min > max || /^0\d/.test(start) || end.startsWith('0')) return;
+			reStr += boundedDigits(start, true) + '|';
+			if (max > min + 1) reStr += `[1-9][0-9]{${min},${max - 2}}|`;
+			reStr += fixedWidthRange('1'.padEnd(max, '0'), end);
+		}
+		i += whole.length - 2;
+	}
+
 	function parseGroup(c: string, la: string | undefined) {
 		switch (c) {
 			case '(':
@@ -366,6 +426,7 @@ function globToRegexString(
 						openGroup();
 						found = true;
 						reStr += '(?:';
+						if (glob[a] === '.') parseDecimalRange(a);
 						break;
 					}
 				if (!found) {

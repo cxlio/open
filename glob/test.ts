@@ -969,6 +969,35 @@ export default spec('glob', s => {
 			isMatch(a, 'a/c', 'a/{a..c}');
 		});
 
+		a.test('matches inclusive decimal brace ranges', a => {
+			const files = Array.from({ length: 14 }, (_, i) => `report-${i}.csv`);
+			a.equalValues(
+				match([...files, 'report-01.csv', 'dir/report-1.csv'], 'report-{1..12}.csv'),
+				files.slice(1, 13),
+			);
+			a.equalValues(match(['0', '1', '2', '3'], '{1..2}'), ['1', '2']);
+			a.equalValues(match(['8', '9', '10', '11', '12', '13'], '{9..12}'), [
+				'9', '10', '11', '12',
+			]);
+		});
+
+		a.test('preserves padded range width within a path', a => {
+			const pattern = 'reports/{01..12}/*.csv';
+			isMatch(a, 'reports/01/a.csv', pattern);
+			isMatch(a, 'reports/12/a.csv', pattern);
+			for (const month of ['1', '00', '13', '01/sub'])
+				isNotMatch(a, `reports/${month}/a.csv`, pattern);
+		});
+
+		a.test('compiles large decimal ranges compactly', a => {
+			const range = globToRegex('{123..987654321}');
+			a.ok(range.source.length < 1000);
+			for (const n of ['123', '150', '999', '1000', '987654320', '987654321'])
+				a.ok(range.test(n));
+			for (const n of ['122', '0123', '987654322', '1000000000'])
+				a.ok(!range.test(n));
+		});
+
 		a.test('should support Kleene stars', a => {
 			isMatch(a, 'ab', '{ab,c}*');
 			isMatch(a, 'abab', '{ab,c}*');

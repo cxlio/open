@@ -1116,6 +1116,20 @@ export default spec('glob', s => {
 	});
 
 	s.test('brackets', a => {
+		a.test('quoted route brackets match literally', a => {
+			const quoted = 'app/"[id]"/*.tsx';
+			const unquoted = 'app/[id]/*.tsx';
+			isMatch(a, 'app/[id]/page.tsx', quoted);
+			isMatch(a, 'app/"[id]"/page.tsx', quoted);
+			isNotMatch(a, 'app/[id]/page.js', quoted);
+			for (const path of ['app/i/page.tsx', 'app/d/page.tsx']) {
+				isNotMatch(a, path, quoted);
+				isMatch(a, path, unquoted);
+			}
+			isNotMatch(a, 'app/[id]/page.tsx', unquoted);
+			isMatch(a, 'app/[id]/page.tsx', 'app/\\[id\\]/*.tsx');
+		});
+
 		a.test('should support stars following brackets', a => {
 			isMatch(a, 'a', '[a]*');
 			isMatch(a, 'aa', '[a]*');

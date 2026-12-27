@@ -330,7 +330,10 @@ function globToRegexString(
 				}
 				return true;
 			case '[':
-				[i, reStr] = matchBrackets(i + 1);
+				if (inQuotes) {
+					reStr += '\\[';
+					isStartOfPath = false;
+				} else [i, reStr] = matchBrackets(i + 1);
 				return true;
 			case ']':
 				reStr += '\\]';

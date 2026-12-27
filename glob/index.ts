@@ -24,7 +24,7 @@ function prepareGlob(glob: string, gitignore: boolean | undefined) {
 	glob = glob.slice(bangs);
 	if (!gitignore)
 		return { glob, negate, anchoredToRoot: false, dirOnly: false, matchesNothing: negate && !glob };
-	if (!bangs && glob[0] === '#' && glob[1] !== '\\')
+	if (!bangs && glob[0] === '#')
 		return { glob, negate, anchoredToRoot: false, dirOnly: false, matchesNothing: true };
 	while (glob.length > 0 && glob.endsWith(' ') && !glob.endsWith('\\ '))
 		glob = glob.slice(0, -1);

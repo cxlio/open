@@ -531,6 +531,19 @@ export default spec('glob', s => {
 		isMatch(a, 'app/src/cache/a', 'cache/', options);
 	});
 
+	s.test('gitignore skips comments even when a backslash follows #', a => {
+		const options = { gitignore: true };
+		for (const comment of ['#\\*.log', '#\\foo[']) {
+			isNotMatch(a, 'src/#*.log', comment, options);
+			isNotMatch(a, 'src/main.ts', comment, options);
+			const patterns = ['dist/', comment];
+			isMatch(a, 'dist/a.js', patterns, options);
+			isNotMatch(a, 'src/#*.log', patterns, options);
+			isNotMatch(a, 'src/main.ts', patterns, options);
+		}
+		isMatch(a, '#*.log', '#\\*.log');
+	});
+
 	s.test('gitignore keeps # literal after leading bangs', a => {
 		const options = { gitignore: true };
 		for (const path of ['#file', 'src/#file']) {

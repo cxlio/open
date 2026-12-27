@@ -462,6 +462,43 @@ export default spec('glob', s => {
 		}
 	});
 
+	s.test('gitignore anchors directory and filename alternatives independently', a => {
+		const options = { gitignore: true };
+		for (const dir of ['dist/', '/dist/']) {
+			const expected = globToRegex([dir, '*.ts'], options);
+			for (const pattern of [dir + '|*.ts', '*.ts|' + dir]) {
+				const actual = globToRegex(pattern, options);
+				const inverse = globToRegex('!' + pattern, options);
+				for (const path of [
+					'dist/glob/index.js', 'rx/dist/a.js', 'rx/test.ts', 'rx/test.ts/a.js',
+					'dist', 'main.ts', 'dist-old/a.js', 'main.tsx', 'dist/a.js',
+				]) {
+					const matches = expected.test(path);
+					a.ok(actual.test(path) === matches, `${pattern}: ${path}`);
+					a.ok(inverse.test(path) !== matches, `!${pattern}: ${path}`);
+				}
+			}
+		}
+	});
+
+	s.test('gitignore keeps nested and literal pipes inside directory branches', a => {
+		const options = { gitignore: true };
+		for (const [dir, name] of [
+			['(dist|lib)/', 'lib'],
+			['{dist,lib}/', 'lib'],
+			['a\\|b/', 'a|b'],
+			['"a|b"/', 'a|b'],
+			['a[|]b/', 'a|b'],
+		] as const) {
+			for (const pattern of [dir + '|*.ts', '*.ts|' + dir]) {
+				isMatch(a, `pkg/${name}/index.js`, pattern, options);
+				isMatch(a, 'rx/test.ts', pattern, options);
+				isNotMatch(a, 'rx/test.ts/index.js', pattern, options);
+				isNotMatch(a, 'pkg/b/index.js', pattern, options);
+			}
+		}
+	});
+
 	s.test('leading ! inverts basename matches at any depth', a => {
 		const cases = [
 			['*.test.ts', 'x.test.ts', true],

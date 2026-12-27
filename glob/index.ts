@@ -23,21 +23,16 @@ function prepareGlob(glob: string, gitignore: boolean | undefined) {
 	const negate = bangs % 2 === 1;
 	glob = glob.slice(bangs);
 	if (!gitignore)
-		return { glob, negate, anchoredToRoot: false, dirOnly: false, matchesNothing: negate && !glob };
+		return { glob, negate, matchesNothing: negate && !glob };
 	if (!bangs && glob[0] === '#')
-		return { glob, negate, anchoredToRoot: false, dirOnly: false, matchesNothing: true };
+		return { glob, negate, matchesNothing: true };
 	while (glob.length > 0 && glob.endsWith(' ') && !glob.endsWith('\\ '))
 		glob = glob.slice(0, -1);
 	if (/^\/*$/.test(glob))
-		return { glob, negate, anchoredToRoot: false, dirOnly: false, matchesNothing: true };
+		return { glob, negate, matchesNothing: true };
 	glob = glob.replace(/\\ $/, ' ');
 
-	const anchoredToRoot = glob.startsWith('/');
-	if (anchoredToRoot) glob = glob.slice(1);
-	const dirOnly = glob.endsWith('/');
-	if (dirOnly) glob = glob.slice(0, -1);
-
-	return { glob, negate, anchoredToRoot, dirOnly, matchesNothing: false };
+	return { glob, negate, matchesNothing: false };
 }
 
 function digitRange(low: number, high: number) {
@@ -89,15 +84,32 @@ function fixedWidthRange(start: string, end: string) {
  * handling edge cases such as unclosed groups, escaped characters, and match modifiers.
  * This low-level utility is used internally by the `globToRegex` function for pattern matching.
  */
-function globToRegexString(
-	glob: string,
-	{ matchBase, gitignore }: Options = {},
-): string {
-	const prepared = prepareGlob(glob, gitignore);
-	if (prepared.matchesNothing) return '(?!)';
-	glob = prepared.glob;
-	const { anchoredToRoot, dirOnly, negate } = prepared;
+function globToRegexString(pattern: string, options: Options = {}): string {
+	const { glob, negate, matchesNothing } = prepareGlob(pattern, options.gitignore);
+	if (matchesNothing) return '(?!)';
+	if (!glob) return '[\\s\\S]*';
 
+	const positive = options.gitignore && glob.includes('|') && !/[\\"[({]/.test(glob)
+		? compileAlternatives(glob.split('|'), options, negate)
+		: compilePositive(glob, options, negate);
+	return negate ? `^(?:(?!${positive})[\\s\\S]*)$` : positive;
+}
+
+function compileAlternatives(branches: string[], options: Options, negate: boolean) {
+	const parts = branches.map(branch =>
+		/^\/*$/.test(branch) ? '(?!)' : compilePositive(branch, options, negate),
+	);
+	return `(?:${parts.join('|')})`;
+}
+
+function compilePositive(pattern: string, options: Options, negate: boolean): string {
+	const { matchBase, gitignore } = options;
+	const anchoredToRoot = gitignore && pattern.startsWith('/');
+	const dirOnly = gitignore && pattern.endsWith('/');
+	const offset = anchoredToRoot ? 1 : 0;
+	const glob = pattern.slice(offset, dirOnly ? -1 : pattern.length);
+	let branches: string[] | undefined;
+	let patternStart = 0;
 	const len = glob.length;
 	let reStr = '';
 	let inGroup = 0;
@@ -107,8 +119,6 @@ function globToRegexString(
 	let inQuotes = false;
 	let isStartOfPath = true;
 	const parensMod: (string | number)[] = [];
-
-	if (!len) return '[\\s\\S]*';
 
 	function scanBracket(start: number) {
 		const negated = gitignore && (glob[start] === '!' || glob[start] === '^');
@@ -512,7 +522,14 @@ function globToRegexString(
 		switch (c) {
 			case '|':
 				nextBranch();
-				if (!inGroup && !inParens) hasTopLevelAlternation = true;
+				if (!inGroup && !inParens) {
+					if (gitignore) {
+						(branches ??= []).push(pattern.slice(patternStart, offset + i));
+						patternStart = offset + i + 1;
+						return true;
+					}
+					hasTopLevelAlternation = true;
+				}
 				if (gitignore && glob[i - 1] === '/') reStr += '?';
 				reStr += '|';
 				return true;
@@ -655,6 +672,11 @@ function globToRegexString(
 		i++;
 	}
 
+	if (branches) {
+		branches.push(pattern.slice(patternStart));
+		return compileAlternatives(branches, options, negate);
+	}
+
 	// --- gitignore postprocessing / anchoring ---
 	const effectiveMatchBase =
 		!!matchBase || (gitignore && !anchoredToRoot && !glob.includes('/'));
@@ -668,8 +690,7 @@ function globToRegexString(
 	const bareLiteral = gitignore && /^(?:[^/\\*?[(|{"]|\\[^/a-zA-Z0-9])*$/.test(glob);
 	const suffix = dirOnly || bareLiteral ? '(?:/[\\s\\S]*)?$' : '/?$';
 
-	const positive = `${prefix}${groupAlternatives()}${suffix}`;
-	return negate ? `^(?:(?!${positive})[\\s\\S]*)$` : positive;
+	return `${prefix}${groupAlternatives()}${suffix}`;
 }
 
 /**

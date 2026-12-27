@@ -322,6 +322,37 @@ export default spec('tgz', it => {
 		['tgz', (tar: Uint8Array) =>
 			tgz(chunksOf(tar, 137).pipeThrough(new CompressionStream('gzip')))],
 	] as const) {
+		for (const stored of [0, 1]) {
+			it.should(`reject GNU type S with ${stored} stored bytes via ${name}`, async a => {
+				const ordinary = namedTar('before', 'after');
+				const sparse = new Uint8Array(stored ? 1024 : 512);
+				sparse.set(encoder.encode('3'));
+				sparse.set(encoder.encode('0000000000' + stored), 124);
+				sparse.set(encoder.encode('00000000000'), 136);
+				sparse[156] = 83;
+				sparse.set(encoder.encode('ustar  '), 257);
+				if (stored) {
+					sparse.set(encoder.encode('00000000000'), 386);
+					sparse.set(encoder.encode('00000000001'), 398);
+					sparse[512] = 99;
+				}
+				sparse.set(encoder.encode('00000040000'), 386 + stored * 24);
+				sparse.set(encoder.encode('00000000000'), 398 + stored * 24);
+				sparse.set(encoder.encode('00000040000'), 483);
+
+				const tar = new Uint8Array(ordinary.length + sparse.length);
+				tar.set(ordinary.subarray(0, 1024));
+				tar.set(sparse, 1024);
+				tar.set(ordinary.subarray(1024), 1024 + sparse.length);
+				const error = await extract(tar).catch((e: unknown) => e);
+				a.ok(error instanceof Error && /unsupported.*sparse/i.test(error.message));
+
+				const files = await extract(ordinary);
+				a.equalValues(files.map(f => [f.path, ...f.content]),
+					[['before', 97], ['after', 98]]);
+			});
+		}
+
 		for (const [version, records] of [
 			['0.0', '22 GNU.sparse.size=10\n26 GNU.sparse.numblocks=1\n23 GNU.sparse.offset=9\n25 GNU.sparse.numbytes=1\n'],
 			['0.1', '22 GNU.sparse.size=10\n26 GNU.sparse.numblocks=1\n21 GNU.sparse.name=3\n22 GNU.sparse.map=9,1\n'],

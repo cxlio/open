@@ -177,6 +177,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 			let path = string(buffer, 0, 100, pathDecoder);
 			if (path) {
 				const type = string(buffer, 156, 1);
+				if (type === 'S') throw new Error('Unsupported GNU sparse file');
 				const regular = isRegular(type);
 				size = entrySize(buffer, regular);
 				if (longName) {

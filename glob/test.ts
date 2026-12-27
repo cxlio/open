@@ -155,6 +155,22 @@ export default spec('glob', s => {
 		}
 	});
 
+	s.test('quoted pipes match literally within a path', a => {
+		for (const options of [undefined, { gitignore: true }]) {
+			const pattern = 'src/"a|b"/*.ts';
+			isMatch(a, 'src/a|b/main.ts', pattern, options);
+			isMatch(a, 'src/"a|b"/main.ts', pattern, options);
+			isNotMatch(a, 'src/a', pattern, options);
+			isNotMatch(a, 'b/main.ts', pattern, options);
+			isNotMatch(a, 'src/a/main.ts', pattern, options);
+			isNotMatch(a, 'src/a|b/main.js', pattern, options);
+
+			isMatch(a, 'src/a|b/main.ts', 'src/a\\|b/*.ts', options);
+			isMatch(a, 'src/a/main.ts', 'src/(a|b)/*.ts', options);
+			isMatch(a, 'src/b/main.ts', 'src/(a|b)/*.ts', options);
+		}
+	});
+
 	s.test('recursive directory alternatives match zero or more segments', a => {
 		for (const options of [undefined, { gitignore: true }]) {
 			const files = ['**/index.ts', '**/first.ts'];

@@ -260,7 +260,7 @@ function globToRegexString(
 
 	function parsePunctuation(c: string, la: string | undefined) {
 		const modifier = la === '(' && '@+?*!'.includes(c);
-		if (inQuotes && (modifier || c === '(' || c === ')')) {
+		if (inQuotes && (modifier || c === '(' || c === ')' || c === '|')) {
 			reStr += c === '@' || c === '!' ? c : '\\' + c;
 			isStartOfPath = false;
 			return true;

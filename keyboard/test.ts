@@ -82,13 +82,21 @@ export default spec('keyboard', s => {
 			a.equal(normalize('Shift+Y'), 'shift+y');
 		});
 
-		/*it.should('handle complex sequences', a => {
+		it.should('handle complex sequences', a => {
 			a.equal(
 				normalize(' ctrl + shift + x   ctrl+y'),
 				'ctrl+shift+x ctrl+y',
 			);
-		});*/
+		});
 	});
+
+	s.should('ignore spaces around modifier separators', a => {
+		for (const input of ['ctrl + x', 'ctrl +x', 'ctrl+ x']) {
+			a.equal(normalize(input), 'ctrl+x');
+			a.equalValues(parseKey(input), parseKey('ctrl+x'));
+		}
+	});
+
 	s.test('parseKey', it => {
 		it.should(
 			'correctly parse simple keys without modifiers',
@@ -137,6 +145,19 @@ export default spec('keyboard', s => {
 			a.equal(result[0].ctrlKey, true);
 			a.equal(result[1].key, 'b');
 			a.equal(result[1].ctrlKey, true);
+		});
+
+		it.should('reset modifiers between spaced shortcuts', (a: TestApi) => {
+			const result = parseKey(' ctrl + shift + x   ctrl+y');
+			a.equal(result.length, 2);
+			const [x, y] = result;
+			a.assert(x && y);
+			a.equal(x.key, 'x');
+			a.equal(x.ctrlKey, true);
+			a.equal(x.shiftKey, true);
+			a.equal(y.key, 'y');
+			a.equal(y.ctrlKey, true);
+			a.equal(y.shiftKey, false);
 		});
 
 		it.should('reset modifiers after a literal plus', (a: TestApi) => {

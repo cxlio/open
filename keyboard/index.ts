@@ -84,7 +84,7 @@ const navigator =
 
 const IS_MAC = /Mac|iPod|iPhone|iPad/;
 const PARSE_KEY =
-	/(shift|ctrl|control|alt|option|meta|command|cmd|mod|[^\s+]+|\+)([+\s])?/g;
+	/(?:(shift|ctrl|control|alt|option|meta|command|cmd|mod)\s*|([^\s+]+|\+))(\+)?/g;
 
 const SHIFT_MAP: Record<string, string | undefined> = {
 	'?': '/',
@@ -315,7 +315,7 @@ function _parseKey(
 	let event = newKey();
 
 	while ((match = PARSE_KEY.exec(key.toLowerCase()))) {
-		const ch = match[1] ?? '';
+		const ch = match[1] ?? match[2] ?? '';
 		if (ch === 'shift') event.shiftKey = true;
 		else if (ch === 'ctrl' || ch === 'control') event.ctrlKey = true;
 		else if (ch === 'alt' || ch === 'option') event.altKey = true;
@@ -330,7 +330,7 @@ function _parseKey(
 			} else event.key = ch;
 		}
 
-		if (match[2] !== '+') {
+		if (match[3] !== '+') {
 			sequence.push(event);
 			event = newKey();
 		}

@@ -19,7 +19,7 @@ import {
 } from './specification.js';
 import { createHash } from 'crypto';
 import { PNG } from 'pngjs';
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, readlink, rename, rm, stat, symlink, writeFile } from 'fs/promises';
 import { existsSync } from 'fs';
 import { execFile, type ChildProcess } from 'child_process';
 import { channel } from 'node:diagnostics_channel';
@@ -1637,43 +1637,77 @@ export default spec('literal', s => s.ok(false, 'literal failure'));`);
 			}
 		});
 
-	s.test('CLI report collisions', async a => {
-		const dir = await mkdtemp(join(import.meta.dirname, 'report-cli-'));
-		const fixture = `import { writeFileSync } from 'node:fs';
+	const reportFixture = `import { writeFileSync } from 'node:fs';
 writeFileSync('loaded', 'yes');
 import { spec } from '@cxl/spec';
 export default spec('passing', s => s.ok(true));`;
-		const files = new Map([
-			['test.js', fixture],
-			['second.js', fixture],
-			['existing', 'previous report'],
-		]);
-		try {
-			for (const [file, content] of files)
-				await writeFile(join(dir, file), content);
 
-			for (const [args, option, conflict, file] of [
-				[['--node', '--reportPath', './test.js'], '--reportPath', 'entry', 'test.js'],
-				[['--node', '--documentPath', 'test.js'], '--documentPath', 'entry', 'test.js'],
-				[['test.js', 'second.js', '--documentPath', './second.js'], '--documentPath', 'entry', 'second.js'],
-				[['test-report.json'], '--reportPath', 'entry', 'test-report.json'],
-				[['--node', '--reportPath', './existing', '--documentPath', join(dir, 'existing')], '--reportPath', '--documentPath', 'existing'],
-				[['--reportPath', 'sub/../test-report.html'], '--reportPath', '--documentPath', 'test-report.html'],
-			] as const) {
-				const { code, stderr } = await runFailingCli(
-					[...args, '--ignoreCoverage'], [], process.env, 5000, dir,
-				);
-				a.equal(code, 1, stderr);
-				for (const part of [option, conflict, join(dir, file)])
-					a.ok(stderr.includes(part), stderr);
-				a.equal((await readdir(dir)).length, files.size);
-				for (const [name, content] of files)
-					a.equal(await readFile(join(dir, name), 'utf8'), content);
+	for (const aliases of [false, true])
+		s.test(aliases ? 'CLI report collisions via symlinks' : 'CLI report collisions', async a => {
+			const dir = await mkdtemp(join(import.meta.dirname, 'report-cli-'));
+			const files = new Map([
+				['test.js', reportFixture],
+				['second.js', reportFixture],
+				['existing', 'previous report'],
+			]);
+			try {
+				for (const [file, content] of files)
+					await writeFile(join(dir, file), content);
+
+				const links = new Map<string, string>(aliases ? [
+					['test-report.json', 'test.js'],
+					['second-link', 'second.js'],
+					['alias', '.'],
+					['pending', 'alias/new'],
+				] : []);
+				for (const [name, target] of links)
+					await symlink(target, join(dir, name));
+
+				const cases = aliases ? [
+					[['--node'], '--reportPath', 'entry', 'test.js'],
+					[['--node', '--reportPath', 'other', '--documentPath', 'alias/test.js'], '--documentPath', 'entry', 'test.js'],
+					[['test.js', 'second.js', '--reportPath', 'other', '--documentPath', 'second-link'], '--documentPath', 'entry', 'second.js'],
+					[['--node', '--reportPath', 'new', '--documentPath', 'alias/new'], '--reportPath', '--documentPath', 'new'],
+					[['--node', '--reportPath', 'new', '--documentPath', 'pending'], '--reportPath', '--documentPath', 'new'],
+					[['--node', '--reportPath', 'spec/out', '--documentPath', 'alias/spec/out'], '--reportPath', '--documentPath', 'spec/out'],
+				] as const : [
+					[['--node', '--reportPath', './test.js'], '--reportPath', 'entry', 'test.js'],
+					[['--node', '--documentPath', 'test.js'], '--documentPath', 'entry', 'test.js'],
+					[['test.js', 'second.js', '--documentPath', './second.js'], '--documentPath', 'entry', 'second.js'],
+					[['test-report.json'], '--reportPath', 'entry', 'test-report.json'],
+					[['--node', '--reportPath', './existing', '--documentPath', join(dir, 'existing')], '--reportPath', '--documentPath', 'existing'],
+					[['--reportPath', 'sub/../test-report.html'], '--reportPath', '--documentPath', 'test-report.html'],
+				] as const;
+				for (const [args, option, conflict, file] of cases) {
+					const { code, stderr } = await runFailingCli(
+						[...args, '--ignoreCoverage'], [], process.env, 5000, dir,
+					);
+					a.equal(code, 1, stderr);
+					for (const part of [option, conflict, join(dir, file)])
+						a.ok(stderr.includes(part), stderr);
+					a.equal((await readdir(dir)).length, files.size + links.size);
+					for (const [name, target] of links)
+						a.equal(await readlink(join(dir, name)), target);
+					for (const [name, content] of files)
+						a.equal(await readFile(join(dir, name), 'utf8'), content);
+				}
+
+				if (aliases) {
+					await writeFile(join(dir, 'new'), 'old');
+					const { code, stderr } = await runFailingCli(
+						['--node', '--ignoreCoverage', '--reportPath', 'alias/new', '--documentPath', 'alias/existing'],
+						[], process.env, 5000, dir,
+					);
+					a.equal(code, undefined, stderr);
+					a.equal(await readFile(join(dir, 'loaded'), 'utf8'), 'yes');
+					const report: Report = JSON.parse(await readFile(join(dir, 'new'), 'utf8'));
+					a.ok(report.success);
+					a.ok((await readFile(join(dir, 'existing'), 'utf8')).startsWith('<!doctype html>'));
+				}
+			} finally {
+				await rm(dir, { recursive: true, force: true });
 			}
-		} finally {
-			await rm(dir, { recursive: true, force: true });
-		}
-	});
+		});
 
 	s.test('Node CLI entries', async a => {
 		const dir = await mkdtemp(join(import.meta.dirname, 'node-cli-'));

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { resolve } from 'path';
+import { lstatSync, readlinkSync, realpathSync } from 'fs';
+import { basename, dirname, isAbsolute, resolve, sep } from 'path';
 import {
 	program,
 	parseArgv,
@@ -113,17 +114,40 @@ function parseFailurePage(value?: string) {
 	return page;
 }
 
-function validateReportPaths(config: SpecRunner) {
-	const report = resolve(config.reportPath);
-	const document = config.documentPath && resolve(config.documentPath);
-	if (report === document)
-		throw new Error(`--reportPath and --documentPath conflict: ${report}`);
+function destination(path: string, depth = 0): string {
+	try {
+		return realpathSync.native(path);
+	} catch (error) {
+		if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT'))
+			throw error;
+	}
 
-	for (const entry of [config.entryFile, ...(config.additionalEntries ?? [])]) {
-		const path = resolve(entry);
-		if (path === report || path === document) {
-			const option = path === report ? '--reportPath' : '--documentPath';
-			throw new Error(`${option} conflicts with suite entry: ${path}`);
+	const parent = dirname(path);
+	if (parent === path) return resolve(path);
+	if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
+		if (depth >= 40) throw new Error(`Too many symbolic links: ${path}`);
+		const target = readlinkSync(path);
+		return destination(isAbsolute(target) ? target : parent + sep + target, depth + 1);
+	}
+	return resolve(destination(parent, depth), basename(path));
+}
+
+function validateReportPaths(config: SpecRunner) {
+	const report = config.reportPath;
+	const document = config.documentPath;
+	const entries = [config.entryFile, ...(config.additionalEntries ?? [])];
+	for (const normalize of [resolve, destination] as const) {
+		const json = normalize(report);
+		const html = document && normalize(document);
+		if (json === html)
+			throw new Error(`--reportPath and --documentPath conflict: ${resolve(report)}`);
+
+		for (const entry of entries) {
+			const path = normalize(resolve(entry));
+			if (path === json || path === html) {
+				const option = path === json ? '--reportPath' : '--documentPath';
+				throw new Error(`${option} conflicts with suite entry: ${resolve(entry)}`);
+			}
 		}
 	}
 }

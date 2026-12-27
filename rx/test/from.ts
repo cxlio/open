@@ -1,5 +1,5 @@
 import { expectLog } from './util.js';
-import { first, from, fromAsync, fromIterable, of, take, timer } from '../index.js';
+import { first, from, fromAsync, fromIterable, fromPromise, of, Signal, take, timer } from '../index.js';
 import { spec } from '@cxl/spec';
 
 export default spec('from', s => {
@@ -49,6 +49,39 @@ export default spec('from', s => {
 		await timer(0);
 		a.equal(events.length, 0);
 	});
+
+	for (const create of [from, fromPromise]) {
+		for (const timing of ['immediate', 'delayed']) {
+			s.test(`${create.name} handles ${timing} rejection after pre-cancellation`, async a => {
+				const signal = new Signal();
+				signal.next();
+				const reason = new Error('failure');
+				const pending = Promise.withResolvers<number>();
+				if (timing === 'immediate') pending.reject(reason);
+				const source = create(pending.promise);
+				const events: unknown[] = [];
+				source.subscribe({
+					signal,
+					next: value => events.push(value),
+					error: err => events.push(err),
+					complete: () => events.push('complete'),
+				});
+				if (timing === 'delayed') {
+					await timer(0);
+					pending.reject(reason);
+				}
+				await timer(0);
+				a.equal(events.length, 0);
+
+				const errors: unknown[] = [];
+				source.subscribe({ error: err => errors.push(err) });
+				await timer(0);
+				a.equal(errors.length, 1);
+				a.equal(errors[0], reason);
+				a.equal(events.length, 0);
+			});
+		}
+	}
 
 	s.test('forwards an active promise rejection exactly once', async a => {
 		const reason = new Error('failure');

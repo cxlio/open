@@ -605,7 +605,10 @@ export function defer<T>(fn: () => Subscribable<T>) {
 	});
 }
 
+const ignoreRejection = () => undefined;
+
 export function fromPromise<T>(input: Promise<T>): Observable<T> {
+	input.catch(ignoreRejection);
 	return new Observable<T>(subs => {
 		input.then(
 			result => {
@@ -843,7 +846,7 @@ export function debounceTime<T>(time: number, useTimer = timer): Operator<T> {
 }
 
 function discardInput(input: ObservableInput<unknown>): undefined {
-	if (input instanceof Promise) input.catch(() => undefined);
+	if (input instanceof Promise) input.catch(ignoreRejection);
 }
 
 /**

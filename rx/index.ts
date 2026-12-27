@@ -747,13 +747,45 @@ export function reduce<T, T2>(
 	return operator<T, T2>(subscriber => {
 		let acc = seed;
 		let i = 0;
+		let reducing = false;
+		let completed = false;
+		let pending: T[] | undefined;
+
+		function finish() {
+			subscriber.next(acc);
+			subscriber.complete();
+		}
+
 		return {
 			next(val: T) {
-				acc = reduceFn(acc, val, i++);
+				if (reducing) {
+					(pending ??= []).push(val);
+					return;
+				}
+
+				reducing = true;
+				try {
+					acc = reduceFn(acc, val, i++);
+					while (pending) {
+						const batch = pending;
+						pending = undefined;
+						for (const value of batch) {
+							if (subscriber.closed) return;
+							acc = reduceFn(acc, value, i++);
+						}
+					}
+				} catch (error) {
+					if (!completed) throw error;
+					return subscriber.error(error);
+				} finally {
+					reducing = false;
+					pending = undefined;
+				}
+				if (completed && !subscriber.closed) finish();
 			},
 			complete() {
-				subscriber.next(acc);
-				subscriber.complete();
+				if (reducing) completed = true;
+				else finish();
 			},
 		};
 	});

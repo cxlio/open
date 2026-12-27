@@ -70,8 +70,12 @@ function globToRegexString(
 
 	if (!len) return '[\\s\\S]*';
 
+	function negatesBracket(start: number) {
+		return gitignore && (glob[start] === '!' || glob[start] === '^');
+	}
+
 	function matchBrackets(start: number) {
-		const negated = gitignore && (glob[start] === '!' || glob[start] === '^');
+		const negated = negatesBracket(start);
 		const excludesSlash = negated || glob[start] === '^';
 		if (negated) start++;
 		let result = negated ? '^' : '';
@@ -114,8 +118,14 @@ function globToRegexString(
 		else if (mod !== '!') parensMod.push('');
 		if (!inParens) {
 			let foundClosing = false;
+			let quoted = false;
 			for (let a = start + 1; a < len; a++) {
-				if (glob[a] === ')' && glob[a - 1] !== '\\') {
+				if (glob[a] === '\\') a++;
+				else if (glob[a] === '"') quoted = !quoted;
+				else if (!quoted && glob[a] === '[') {
+					a += negatesBracket(a + 1) ? 3 : 2;
+					while (a < len && (glob[a] !== ']' || glob[a - 1] === '\\')) a++;
+				} else if (!quoted && glob[a] === ')') {
 					foundClosing = true;
 					inParens++;
 					break;
@@ -219,7 +229,13 @@ function globToRegexString(
 	}
 
 	function parsePunctuation(c: string, la: string | undefined) {
-		if (la === '(' && '@+?*!'.includes(c)) modifierIndex = i;
+		const modifier = la === '(' && '@+?*!'.includes(c);
+		if (inQuotes && (modifier || c === '(' || c === ')')) {
+			reStr += c === '@' || c === '!' ? c : '\\' + c;
+			isStartOfPath = false;
+			return true;
+		}
+		if (modifier) modifierIndex = i;
 		switch (c) {
 			case '.':
 				if (inGroup && la === '.') {

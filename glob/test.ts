@@ -1115,6 +1115,30 @@ export default spec('glob', s => {
 		});
 	});
 
+	s.test('quoted route parentheses match literally', a => {
+		const quoted = 'app/"(marketing)"/*.tsx';
+		const grouped = 'app/(marketing)/*.tsx';
+		const escaped = 'app/\\(marketing\\)/*.tsx';
+		const route = 'app/(marketing)/page.tsx';
+		const plain = 'app/marketing/page.tsx';
+		const slug = 'app/(marketing)/[slug]/page.tsx';
+		for (const options of [undefined, { gitignore: true }]) {
+			isMatch(a, route, quoted, options);
+			isMatch(a, 'app/"(marketing)"/page.tsx', quoted, options);
+			isNotMatch(a, plain, quoted, options);
+			isNotMatch(a, 'app/(marketing)/page.js', quoted, options);
+			isMatch(a, plain, grouped, options);
+			isNotMatch(a, route, grouped, options);
+			isMatch(a, route, escaped, options);
+			isNotMatch(a, plain, escaped, options);
+			isMatch(a, slug, `"${slug}"`, options);
+			isMatch(a, 'a)b', '(a")"b|c)', options);
+			isMatch(a, '(a)', '(a")"', options);
+			isMatch(a, '"', '(["])', options);
+			isMatch(a, '!(a)', '"!(a)"', options);
+		}
+	});
+
 	s.test('brackets', a => {
 		a.test('quoted route brackets match literally', a => {
 			const quoted = 'app/"[id]"/*.tsx';

@@ -406,8 +406,41 @@ export default spec('tgz', it => {
 		return entries;
 	};
 
-	it.should('resume global PAX mtime after a local override only within this archive', async a => {
+	const gnuEntries = () => {
 		const entries = timedEntries();
+		entries.fill(0xff, 136, 148);
+		entries.set([0x80, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0], 1024 + 136);
+		return entries;
+	};
+
+	it.should('decode signed GNU base-256 times alongside octal times', async a => {
+		const tar = gnuEntries();
+		const compressed = chunksOf(tar, 137).pipeThrough(new CompressionStream('gzip'));
+		const gzip = new Uint8Array(await new Response(compressed).arrayBuffer());
+		for (const files of [
+			await untar(tar),
+			await untarStream(chunksOf(tar, 137)),
+			await tgz(chunksOf(gzip, 137)),
+		])
+			a.equalValues(
+				files.map(f => [f.path, ...f.content, f.lastModified.getTime()]),
+				[['first/config.json', 97, -1000], ['second/config.json', 98, 8589934592000],
+					['third/config.json', 99, 7000]],
+			);
+	});
+
+	it.should('continue after out-of-range GNU times without truncating them', async a => {
+		const tar = gnuEntries();
+		tar[137] = 0;
+		tar[1024 + 137] = 1;
+		const files = await untar(tar);
+		a.ok(Number.isNaN(files[0]?.lastModified.getTime()));
+		a.ok(Number.isNaN(files[1]?.lastModified.getTime()));
+		a.equal(files[2]?.lastModified.getTime(), 7000);
+	});
+
+	it.should('resume global PAX mtime after a local override only within this archive', async a => {
+		const entries = gnuEntries();
 		const local = paxTar('12 mtime=42\n', 'x', entries.slice(1024));
 		const tar = paxTar('17 mtime=123.456\n', 'g',
 			new Uint8Array([...entries.subarray(0, 1024), ...local]));
@@ -424,7 +457,7 @@ export default spec('tgz', it => {
 			files[0]?.lastModified.setTime(0);
 			a.equal(files[2]?.lastModified.getTime(), 123456);
 		}
-		a.equal((await untar(entries))[0]?.lastModified.getTime(), 7000);
+		a.equal((await untar(entries))[0]?.lastModified.getTime(), -1000);
 	});
 
 	it.should('retain, replace and clear global PAX mtime', async a => {

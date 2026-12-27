@@ -127,10 +127,18 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 		return value;
 	}
 
+	function headerTime(buffer: Uint8Array) {
+		const marker = buffer[136];
+		if (marker !== 0x80 && marker !== 0xff)
+			return parseInt(string(buffer, 136, 12), 8) * 1000;
+
+		let seconds = marker === 0xff ? -1 : 0;
+		for (const byte of buffer.subarray(137, 148)) seconds = seconds * 256 + byte;
+		return seconds * 1000;
+	}
+
 	function entryTime(buffer: Uint8Array) {
-		return paxModified ?? new Date(
-			globalPax.mtime ?? parseInt(string(buffer, 136, 12), 8) * 1000,
-		);
+		return paxModified ?? new Date(globalPax.mtime ?? headerTime(buffer));
 	}
 
 	function consume(buffer: Uint8Array, assembled?: Uint8Array) {

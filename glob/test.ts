@@ -123,6 +123,17 @@ export default spec('glob', s => {
 		}
 	});
 
+	s.test('negative extglobs match line breaks across segments', a => {
+		for (const options of [undefined, { gitignore: true }]) {
+			for (const br of ['\n', '\r', '\u2028', '\u2029']) {
+				const path = `a/c${br}d`;
+				isMatch(a, path, '!(a/b)', options);
+				isNotMatch(a, path, `!(a/b|${path})`, options);
+				isNotMatch(a, `rx/${path}`, 'rx/!(b)', options);
+			}
+		}
+	});
+
 	s.test('top-level alternatives respect both path boundaries', a => {
 		for (const options of [undefined, { gitignore: true }]) {
 			const files = 'src/index.ts|lib/index.ts';

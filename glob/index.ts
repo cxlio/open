@@ -269,7 +269,8 @@ function globToRegexString(
 					closeGroup(la);
 					if (typeof mod === 'number') {
 						const sep = isEndOfPath(i) ? '(?:/|$)' : '';
-						const wildcard = lastSeparator >= mod ? '.*' : '[^/]*';
+						const wildcard =
+							lastSeparator >= mod ? '[\\s\\S]*' : '[^/]*';
 						reStr += `)${sep})${wildcard})`;
 					} else if (mod === '^*') reStr += isEndOfPath(i) ? ')+' : ')*';
 					else reStr += `)${mod}`;

@@ -36,6 +36,25 @@ export default spec('glob', s => {
 		return list.filter(i => regex.test(i));
 	}
 
+	s.test('literal dots can match consecutive dots inside filenames', a => {
+		for (const options of [undefined, { matchBase: true }, { gitignore: true }]) {
+			const file = options ? 'out/report..csv' : 'report..csv';
+			for (const pattern of [
+				'report.*.csv',
+				'report.*',
+				'report.??sv',
+				'report.[.]csv',
+			])
+				isMatch(a, file, pattern, options);
+			isNotMatch(a, file, '!report.*.csv', options);
+		}
+		isMatch(a, 'report.eu.csv', 'report.*.csv');
+		isNotMatch(a, 'report.csv', 'report.*.csv');
+		isNotMatch(a, 'report.a/b.csv', 'report.*.csv');
+		isNotMatch(a, 'abc/..', '*/.*');
+		isNotMatch(a, '.env', '*.env');
+	});
+
 	s.test('stars before grouped extensions exclude dotfiles', a => {
 		const visible = ['app/prod.env', 'key.pem'];
 		const files = ['.env', 'app/.env', 'app/.pem', 'app/.prod.env', ...visible];

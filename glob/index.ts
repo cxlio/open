@@ -330,7 +330,7 @@ function compilePositive(pattern: string, options: Options, negate: boolean): st
 					if (la === '/' && (glob[i - 1] === '/' || !glob[i - 1])) {
 						reStr += '(?:\\./)?';
 						i++;
-					} else reStr += '(?!\\.\\.)\\.';
+					} else reStr += '(?!(?<=^|/)[.][.])\\.';
 				} else reStr += '\\.';
 				isStartOfPath = false;
 				return true;

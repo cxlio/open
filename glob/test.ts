@@ -498,6 +498,18 @@ export default spec('glob', s => {
 		isMatch(a, 'app/src/cache/a', 'cache/', options);
 	});
 
+	s.test('gitignore keeps # literal after leading bangs', a => {
+		const options = { gitignore: true };
+		for (const path of ['#file', 'src/#file']) {
+			isNotMatch(a, path, '#file', options);
+			isMatch(a, path, '\\#file', options);
+			isNotMatch(a, path, '!#file', options);
+			isMatch(a, path, '!!#file', options);
+		}
+		isMatch(a, 'other', '!#file', options);
+		isNotMatch(a, 'other', '!!#file', options);
+	});
+
 	s.test('gitignore ignores blank lines', a => {
 		const options = { gitignore: true };
 		for (const patterns of [['dist/', ''], ['', 'dist/', '   ']]) {

@@ -184,6 +184,8 @@ function globToRegexString(
 	type Boundary = 'root' | 'segment' | 'embedded';
 	const groupBoundaries: {
 		boundary: Boundary;
+		emptyBranches: Replacement[];
+		start: number;
 		pending: number;
 		directories: boolean;
 		separatorStart: number;
@@ -205,6 +207,8 @@ function globToRegexString(
 		groupBoundaries.push({
 			boundary: currentBoundary(modifierIndex === i - 1 ? i - 1 : i),
 			pending: pendingTerminals.length,
+			emptyBranches: [],
+			start: reStr.length - (glob[i] === '(' ? 1 : 0),
 			directories: true,
 			separatorStart: directorySeparators.length,
 		});
@@ -228,7 +232,18 @@ function globToRegexString(
 		return true;
 	}
 
+	function recordEmptyBranch() {
+		if (branchStart !== i) return;
+		const start = reStr.length;
+		groupBoundaries.at(-1)?.emptyBranches.push({
+			start,
+			end: start,
+			replacement: segmentGuard,
+		});
+	}
+
 	function nextBranch() {
+		recordEmptyBranch();
 		const group = groupBoundaries.at(-1);
 		if (group && !recordDirectoryEnd()) group.directories = false;
 		branchStart = i + 1;
@@ -238,10 +253,23 @@ function globToRegexString(
 		return after === '/' || !after || endsAlternative(after);
 	}
 
-	function closeGroup(next: string | undefined, required = true) {
+	function precedesFilenameStar(mod: string | number) {
+		return (
+			typeof mod !== 'number' &&
+			glob[i + 1] === '*' &&
+			!['*', '(', '/'].includes(glob[i + 2] ?? '')
+		);
+	}
+
+	function closeGroup(next: string | undefined, mod: string | number = '') {
+		const required = mod === '' || mod === '+';
 		groupEnd = i;
+		recordEmptyBranch();
 		const group = groupBoundaries.pop();
 		if (!group) return;
+		const beforeStar = precedesFilenameStar(mod);
+		if (beforeStar && group.emptyBranches.length)
+			reStr = applyReplacements(group.emptyBranches);
 		const continued = next && !endsAlternative(next);
 		if (continued) {
 			if (next === '/' && pendingTerminals.length > group.pending) {
@@ -262,6 +290,7 @@ function globToRegexString(
 			}
 		}
 		directorySeparators.length = group.separatorStart;
+		if (beforeStar && !required) return group.start;
 	}
 
 	function parsePunctuation(c: string, la: string | undefined) {
@@ -316,7 +345,8 @@ function globToRegexString(
 		}
 	}
 
-	const segmentChar = '(?!(?<=^|/)[.])[^/]';
+	const segmentGuard = '(?!(?<=^|/)[.])';
+	const segmentChar = segmentGuard + '[^/]';
 
 	function parseModifier(c: string, la: string | undefined) {
 		switch (c) {
@@ -404,7 +434,7 @@ function globToRegexString(
 				if (inParens) {
 					const mod = parensMod.pop() ?? '';
 					inParens--;
-					closeGroup(la, mod === '' || mod === '+');
+					const start = closeGroup(la, mod);
 					if (typeof mod === 'number') {
 						reStr += ')';
 						const replacement = '(?:/|$)';
@@ -416,6 +446,10 @@ function globToRegexString(
 						const wildcard =
 							lastSeparator >= mod ? '[\\s\\S]*' : '[^/]*';
 						reStr += `)${wildcard})`;
+					} else if (start !== undefined) {
+						const repeat = mod === '?' ? '' : '+';
+						reStr = reStr.slice(0, start) +
+							`(?:${reStr.slice(start)})${repeat}|${segmentGuard})`;
 					} else if (mod === '^*') reStr += isEndOfPath(i) ? ')+' : ')*';
 					else reStr += `)${mod}`;
 				} else {

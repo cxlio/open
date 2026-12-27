@@ -36,6 +36,26 @@ export default spec('glob', s => {
 		return list.filter(i => regex.test(i));
 	}
 
+	s.test('empty prefixes and stars cannot expose a bare .env', a => {
+		const visible = ['foo.env', 'dev.env', 'app/dev.env', 'app/foo.v2.env'];
+		for (const options of [undefined, { gitignore: true }]) {
+			for (const pattern of [
+				'**/*.env',
+				'**/?(foo)*.env',
+				'**/{foo,}*.env',
+				'**/{,foo}*.env',
+			]) {
+				for (const file of ['.env', 'app/.env', 'app/.local.env'])
+					isNotMatch(a, file, pattern, options);
+				for (const file of visible) isMatch(a, file, pattern, options);
+			}
+			isMatch(a, '.env', '**/.env', options);
+			isMatch(a, 'app/.env', '**/.env', options);
+			isMatch(a, 'foo.env', '**/{foo,bar}*.env', options);
+			isNotMatch(a, 'app/.env', '**/!(foo|)*.env', options);
+		}
+	});
+
 	s.test('wildcards after optional prefixes exclude leading dots', a => {
 		const visible = [
 			'package.json',
@@ -1085,6 +1105,8 @@ export default spec('glob', s => {
 			isMatch(a, 'a', '{/,}a/**');
 			isMatch(a, 'aa.txt', 'a{a,b/}*.txt');
 			isMatch(a, 'ab/.txt', 'a{a,b/}*.txt');
+			isMatch(a, 'ab/.txt', 'a{a,b/,}*.txt');
+			isMatch(a, 'ab/.txt', 'a?(b/)*.txt');
 			isMatch(a, 'ab/a.txt', 'a{a,b/}*.txt');
 			isMatch(a, 'a/', 'a/**{/,}');
 			isMatch(a, 'a/a', 'a/**{/,}');

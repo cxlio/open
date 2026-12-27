@@ -141,7 +141,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 			let path = string(buffer, 0, 100);
 			if (path) {
 				const type = string(buffer, 156, 1);
-				const regular = type === '0' || type === '';
+				const regular = type === '0' || type === '' || type === '7';
 				size = entrySize(buffer, regular);
 				if (longName) {
 					path = longName;

@@ -453,6 +453,37 @@ export default spec('tgz', it => {
 		() => tgz(chunksOf(tar, 137).pipeThrough(new CompressionStream('gzip'))),
 	];
 
+	const contiguousTar = () =>
+		longNameTar(
+			'H4sIAAAAAAAC/+3VQQrCMBSE4XeUHiGxad95xEYUopEkIt7eWKELV26qQv5v84Zsshpmf0y5yLpMNTo33+r9VsOSrfY1q+mddCpfcM1lm+qX0qaDDyEKWpX9Lp6n/+m/2ue7WjdKZ+j/6m4xhYkaNMufLuX+8/1fsnWb4bX/yv4DAAAAAAAAAAAAAPCpBwoj51wAKAAA',
+		);
+
+	it.should('extract a contiguous file and its regular successor', async a => {
+		const tar = await contiguousTar();
+		for (const extract of extractors(tar.subarray(0, 2048)))
+			a.equalValues(
+				(await extract()).map(f => [f.path, decode(f.content), f.lastModified.getTime()]),
+				[['first', 'hello', 123000], ['second', 'world', 456000]],
+			);
+	});
+
+	it.should('extract an empty contiguous file', async a => {
+		const tar = await contiguousTar();
+		for (const extract of extractors(tar.subarray(2048)))
+			a.equalValues(
+				(await extract()).map(f => [f.path, f.content.length]),
+				[['empty', 0]],
+			);
+	});
+
+	it.should('reject truncated contiguous file content', async a => {
+		const tar = await contiguousTar();
+		for (const extract of extractors(tar.subarray(0, 516))) {
+			const error = await extract().catch((e: unknown) => e);
+			a.ok(error instanceof Error && error.message === 'Truncated file');
+		}
+	});
+
 	for (const [content, records, path] of [
 		[encoder.encode('abc'), '9 size=3\n', 'first/config.json'],
 		[new Uint8Array(0), '9 size=0\n', 'first/config.json'],

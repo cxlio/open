@@ -951,11 +951,10 @@ export function switchMap<T>(project: (val: T) => ObservableInput<unknown>) {
 					const previous = active;
 					const signal = new Signal();
 					active = signal;
-					previous?.next();
-					if (signal.closed) return;
-
 					let input: ObservableInput<unknown>;
 					try {
+						previous?.next();
+						if (signal.closed) return;
 						input = project(val);
 					} catch (error) {
 						if (!completed) throw error;

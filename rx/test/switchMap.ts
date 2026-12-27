@@ -3,6 +3,7 @@ import {
 	be,
 	concat,
 	defer,
+	finalize,
 	type Observable,
 	type Operator,
 	observable,
@@ -14,6 +15,50 @@ import {
 import { spec } from '@cxl/spec';
 
 export default spec('switchMap', it => {
+	for (const handled of [true, false]) {
+		it.should(`close on replacement cleanup failure after outer completion (handled: ${handled})`, a => {
+			const source = subject<number>();
+			const inner = subject<number>();
+			const failure = new Error('cleanup');
+			const errors: unknown[] = [];
+			let projections = 0;
+			let cleanups = 0;
+			let completions = 0;
+			let finalized = 0;
+			source
+				.switchMap(() => {
+					projections++;
+					return inner.pipe(
+						finalize(() => {
+							cleanups++;
+							source.complete();
+							throw failure;
+						}),
+					);
+				})
+				.pipe(finalize(() => finalized++))
+				.subscribe({
+					error: handled ? error => errors.push(error) : undefined,
+					complete: () => completions++,
+				});
+
+			source.next(1);
+			let thrown: unknown;
+			try {
+				source.next(2);
+			} catch (error) {
+				thrown = error;
+			}
+			a.equal(thrown, handled ? undefined : failure);
+			a.equal(errors.length, handled ? 1 : 0);
+			if (handled) a.equal(errors[0], failure);
+			a.equal(finalized, 1);
+			a.equal(completions, 0);
+			a.equal(cleanups, 1);
+			a.equal(projections, 1);
+		});
+	}
+
 	for (const order of ['outer first', 'inner first', 'reentrant switch']) {
 		it.should(`complete once despite failed inner cleanup: ${order}`, a => {
 			const source = subject<number>();

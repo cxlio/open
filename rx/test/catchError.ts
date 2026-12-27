@@ -17,6 +17,45 @@ import {
 import { spec } from '@cxl/spec';
 
 export default spec('catchError', it => {
+	for (const recovery of ['fallback', 'source']) {
+		it.should(`recover synchronously via the ${recovery} after many retries`, a => {
+			let attempts = 0;
+			let selections = 0;
+			const events: unknown[] = [];
+			const source = recovery === 'fallback'
+				? throwError('x')
+				: defer(() => (++attempts === 5000 ? of('success') : throwError('x')));
+
+			source.pipe(
+				catchError((_, caught) => (++selections < 5000 ? caught : of('ok'))),
+			).subscribe({
+				next: value => events.push(value),
+				error: error => events.push(error),
+				complete: () => events.push('done'),
+			});
+
+			if (recovery === 'source') a.equal(attempts, 5000);
+			a.equal(selections, recovery === 'fallback' ? 5000 : 4999);
+			a.equalValues(events, [recovery === 'fallback' ? 'ok' : 'success', 'done']);
+		});
+	}
+
+	it.should('stop retrying when cancelled during selection', a => {
+		const signal = new Signal();
+		let attempts = 0;
+		defer(() => {
+			attempts++;
+			return throwError('x');
+		}).pipe(
+			catchError((_, caught) => {
+				if (attempts === 2) signal.next();
+				return attempts > 2 ? EMPTY : caught;
+			}),
+		).subscribe({ signal });
+
+		a.equal(attempts, 2);
+	});
+
 	for (const timing of ['synchronous', 'delayed']) {
 		it.should(`forward a ${timing} replacement failure once`, a => {
 			const done = a.async();

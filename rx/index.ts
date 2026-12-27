@@ -1183,6 +1183,26 @@ export function catchError<T, O>(
 ): Operator<T, T | O> {
 	return operator<T, T | O>((subscriber, source) => {
 		let signal: Signal | undefined;
+		let retrying = false;
+		let retryPending = false;
+
+		function retry() {
+			retryPending = true;
+			if (retrying) return;
+			retrying = true;
+			try {
+				while (retryPending && !subscriber.closed) {
+					retryPending = false;
+					signal?.next();
+					if (subscriber.signal.closed) return;
+					signal = new Signal();
+					source.subscribe({ ...observer, signal });
+				}
+			} finally {
+				retrying = false;
+			}
+		}
+
 		const observer = {
 			next: subscriber.next,
 			error<ErrorT>(err: ErrorT) {
@@ -1194,9 +1214,7 @@ export function catchError<T, O>(
 						result.subscribe(subscriber);
 						return;
 					}
-					signal?.next();
-					signal = new Signal();
-					result.subscribe({ ...observer, signal });
+					retry();
 				} catch (err2) {
 					subscriber.error(err2);
 				}

@@ -400,6 +400,45 @@ export default spec('tgz', it => {
 		});
 	}
 
+	const timedEntries = () => {
+		const entries = configTar('first', 'second', 'third');
+		for (let i = 0; i < 3; i++) entries[i * 1024 + 146] = 55;
+		return entries;
+	};
+
+	it.should('resume global PAX mtime after a local override only within this archive', async a => {
+		const entries = timedEntries();
+		const local = paxTar('12 mtime=42\n', 'x', entries.slice(1024));
+		const tar = paxTar('17 mtime=123.456\n', 'g',
+			new Uint8Array([...entries.subarray(0, 1024), ...local]));
+		for (const files of [
+			await untar(tar),
+			await untarStream(chunksOf(tar, 137)),
+			await tgz(chunksOf(tar, 137).pipeThrough(new CompressionStream('gzip'))),
+		]) {
+			a.equalValues(
+				files.map(f => [f.path, ...f.content, f.lastModified.getTime()]),
+				[['first/config.json', 97, 123456], ['second/config.json', 98, 42000],
+					['third/config.json', 99, 123456]],
+			);
+			files[0]?.lastModified.setTime(0);
+			a.equal(files[2]?.lastModified.getTime(), 123456);
+		}
+		a.equal((await untar(entries))[0]?.lastModified.getTime(), 7000);
+	});
+
+	it.should('retain, replace and clear global PAX mtime', async a => {
+		const entries = timedEntries();
+		const cleared = paxTar('10 mtime=\n', 'g', entries.slice(2048));
+		const zero = paxTar('11 mtime=0\n', 'g',
+			new Uint8Array([...entries.subarray(1024, 2048), ...cleared]));
+		const ignored = paxTar('16 path=renamed\n12 size=bad\n13 mtime=bad\n', 'g',
+			new Uint8Array([...entries.subarray(0, 1024), ...zero]));
+		const files = await untar(paxTar('11 mtime=1\n', 'g', ignored));
+		a.equalValues(files.map(f => f.lastModified.getTime()), [1000, 0, 7000]);
+		a.equal(files[0]?.path, 'first/config.json');
+	});
+
 	const longPath = 'é'.repeat(260) + '\nfile';
 	for (const [records, time, path = 'first/config.json'] of [
 		['11 mtime=1\n', 1000],

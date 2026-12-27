@@ -42,7 +42,7 @@ function paxTime(value: string) {
 	if (Number.isFinite(date.getTime())) return date;
 }
 
-function parsePax(data: Uint8Array) {
+function parsePax(data: Uint8Array, global?: { mtime?: Date }) {
 	const decoder = new TextDecoder();
 	let path: string | undefined;
 	let size: number | undefined;
@@ -62,7 +62,11 @@ function parsePax(data: Uint8Array) {
 			throw new Error('Invalid PAX record');
 		const record = decoder.decode(data.subarray(space + 1, end - 1));
 		if (record.indexOf('=') < 1) throw new Error('Invalid PAX record');
-		if (record.startsWith('path=')) path = record.slice(5);
+		if (global) {
+			if (record === 'mtime=') global.mtime = undefined;
+			else if (record.startsWith('mtime='))
+				global.mtime = paxTime(record.slice(6)) ?? global.mtime;
+		} else if (record.startsWith('path=')) path = record.slice(5);
 		else if (record.startsWith('mtime=')) lastModified = paxTime(record.slice(6));
 		else if (record.startsWith('size=')) {
 			const value = record.slice(5);
@@ -109,6 +113,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 	let longName: string | undefined;
 	let paxSize: number | undefined;
 	let paxModified: Date | undefined;
+	const globalPax: { mtime?: Date } = {};
 	let needsMember = false;
 
 	function checkEnd(block?: Uint8Array) {
@@ -122,10 +127,17 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 		return value;
 	}
 
+	function entryTime(buffer: Uint8Array) {
+		return paxModified ?? new Date(
+			globalPax.mtime ?? parseInt(string(buffer, 136, 12), 8) * 1000,
+		);
+	}
+
 	function consume(buffer: Uint8Array, assembled?: Uint8Array) {
 		while (buffer.length >= expected) {
 			if (header) {
 				if (header === 'L') longName = string(buffer, 0, size);
+				else if (header === 'g') parsePax(buffer.subarray(0, size), globalPax);
 				else if (header === 'x')
 					({ path: longName, size: paxSize, lastModified: paxModified } = parsePax(buffer.subarray(0, size)));
 				else if (typeof header === 'object')
@@ -158,8 +170,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 				if (/(^|[\\/])\.\.([\\/]|$)/.test(path))
 					throw new Error(`Invalid path: ${path}`);
 
-				const lastModified =
-					paxModified ?? new Date(parseInt(string(buffer, 136, 12), 8) * 1000);
+				const lastModified = entryTime(buffer);
 
 				if (isMetadata(type)) {
 					header = type;

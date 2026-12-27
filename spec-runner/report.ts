@@ -165,6 +165,12 @@ function inferredCoverageRoot(directory: string) {
 	if (dist) return dist[1] ?? '.';
 }
 
+function coverageRoot(directory: string, options?: ReportOptions) {
+	return options?.coverageRoot ??
+		inferredCoverageRoot(directory) ??
+		(options?.entryFile ? inferredCoverageRoot(normalizePath(resolve(directory))) : undefined);
+}
+
 function coverageAlias(directory: string, root?: string) {
 	if (root === undefined)
 		return (path: string) => path.match(/^\/dist\/[^/]+\/(.+)$/)?.[1];
@@ -198,7 +204,7 @@ function generateCoverageReport(
 	options?: ReportOptions,
 ) {
 	const suiteDirectory = dirname(normalizePath(options?.entryFile ?? '.'));
-	const root = options?.coverageRoot ?? inferredCoverageRoot(suiteDirectory);
+	const root = coverageRoot(suiteDirectory, options);
 	const entries = new Set(
 		[options?.entryFile, ...(options?.additionalEntries ?? [])]
 			.filter((entry): entry is string => !!entry)

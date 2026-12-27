@@ -2448,7 +2448,7 @@ export default spec('managed proxy fixture', async s => {
 
 		it.should('deduplicate equivalent expected coverage paths', async a => {
 			const report = await generateReport(suite, coverage, {
-				entryFile: './test.js',
+				entryFile: 'dist/project-server/test.js',
 				expectedCoverageFiles: [
 					{
 						url: '/dist/project-server/index.js',
@@ -2471,7 +2471,7 @@ export default spec('managed proxy fixture', async s => {
 			] as const) {
 				const url = expected.replace('/dist/pkg/', '');
 				const options = {
-					entryFile: 'test.js',
+					entryFile: 'dist/pkg/test.js',
 					expectedCoverageFiles: [script(expected, 0)],
 				};
 				for (const count of [0, 1]) {
@@ -2492,24 +2492,26 @@ export default spec('managed proxy fixture', async s => {
 		});
 
 		it.should('resolve nested Node aliases and exclude the suite without a coverage root', async a => {
-			const entryFile = 'dist/pkg/lib/suite.js';
-			const report = await generateReport(suite, [script('index.js', 1), script('suite.js', 1)], {
-				entryFile,
-				expectedCoverageFiles: [
-					script('/dist/pkg/index.js', 0),
-					script('/dist/pkg/lib/index.js', 0),
-					script('/dist/pkg/lib/suite.js', 0),
-				],
-			});
-			a.equalValues(report.coverage?.map(file => file.url), ['index.js', '/dist/pkg/index.js']);
-			a.equal(report.summary.coverage?.fileTotal, 2);
-			a.equal(report.summary.coverage?.blockCoveragePct, 50);
+			const suitePath = 'lib/suite.js';
+			for (const entryFile of ['dist/spec-runner/' + suitePath, resolve(suitePath), suitePath]) {
+				const report = await generateReport(suite, [script('index.js', 1), script('suite.js', 1)], {
+					entryFile,
+					expectedCoverageFiles: [
+						script('/dist/spec-runner/index.js', 0),
+						script('/dist/spec-runner/lib/index.js', 0),
+						script('/dist/spec-runner/lib/suite.js', 0),
+					],
+				});
+				a.equalValues(report.coverage?.map(file => file.url), ['index.js', '/dist/spec-runner/index.js']);
+				a.equal(report.summary.coverage?.fileTotal, 2);
+				a.equal(report.summary.coverage?.blockCoveragePct, 50);
 
-			const other = await generateReport(suite, [script('index.js', 1)], {
-				entryFile,
-				expectedCoverageFiles: [script('/dist/other/index.js', 0)],
-			});
-			a.equal(other.summary.coverage?.blockCovered, 0);
+				const other = await generateReport(suite, [script('index.js', 1)], {
+					entryFile,
+					expectedCoverageFiles: [script('/dist/other/index.js', 0)],
+				});
+				a.equal(other.summary.coverage?.blockCovered, 0);
+			}
 		});
 
 		it.should('prefer exact coverage over package aliases and reject ambiguous aliases', async a => {

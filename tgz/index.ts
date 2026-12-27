@@ -10,7 +10,7 @@ export interface Output extends Header {
 function headerType(buffer: Uint8Array) {
 	const type = string(buffer, 156, 1);
 	if (type === 'S') throw new Error('Unsupported GNU sparse file');
-	return type;
+	return type === 'X' ? 'x' : type;
 }
 
 function isRegular(type: string) {

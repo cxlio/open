@@ -544,6 +544,7 @@ export default spec('tgz', it => {
 			afterMarker.fill(0, 0, 1024);
 			for (const tar of [
 				paxTar('16 path=renamed\n', 'x', eof),
+				paxTar('16 path=renamed\n', 'X', eof),
 				paxTar('19 comment=release\n', 'x', eof),
 				paxTar('name\0', 'L', eof),
 				paxTar('target\0', 'K', eof),
@@ -592,6 +593,34 @@ export default spec('tgz', it => {
 	});
 
 	const globalComment = `613 comment=${'a'.repeat(600)}\n`;
+	for (const [name, extract] of adapters) {
+		it.should(`apply Solaris X metadata only to the next file with ${name}`, async a => {
+			const entries = namedTar('alias', 'next');
+			['hello', 'world'].forEach((value, i) => {
+				const entry = entries.subarray(i * 1024);
+				entry.set(encoder.encode(value.length.toString(8).padStart(11, '0')), 124);
+				entry.set(encoder.encode(value), 512);
+				checksum(entry);
+			});
+			for (const prefix of ['', globalComment]) {
+				const tar = paxTar(prefix + '17 path=real.txt\n13 mtime=123\n', 'X', entries);
+				const files = await extract(tar);
+				a.equalValues(
+					files.map(f => [f.path, decode(f.content), f.lastModified.getTime()]),
+					[['real.txt', 'hello', 123000], ['next', 'world', 0]],
+				);
+			}
+		});
+
+		it.should(`reject truncated Solaris X metadata with ${name}`, async a => {
+			const tar = paxTar(globalComment, 'X');
+			for (const end of [1025, 1535]) {
+				const error = await extract(tar.slice(0, end)).catch((e: unknown) => e);
+				a.ok(error instanceof Error && error.message === 'Truncated PAX header');
+			}
+		});
+	}
+
 	for (const [comment, entries, firstPath] of [
 		['19 comment=release\n', configTar('first', 'second'), 'first/config.json'],
 		[globalComment, paxTar('16 path=renamed\n'), 'renamed'],

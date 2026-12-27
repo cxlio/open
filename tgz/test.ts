@@ -58,9 +58,16 @@ export default spec('tgz', it => {
 		});
 
 	const encoder = new TextEncoder();
+	const checksum = (entry: Uint8Array) => {
+		entry.fill(32, 148, 156);
+		const sum = entry.subarray(0, 512).reduce((n, byte) => n + byte, 0);
+		entry.set(encoder.encode(sum.toString(8).padStart(6, '0') + '\0 '), 148);
+	};
+
 	const setPrefix = (header: Uint8Array, prefix: string) => {
 		header.set(encoder.encode('ustar\x0000'), 257);
 		header.set(encoder.encode(prefix), 345);
+		checksum(header);
 	};
 
 	it.should('extract thousands of empty files followed by binary data', async a => {
@@ -138,6 +145,22 @@ export default spec('tgz', it => {
 		a.equal(stream.locked, false);
 	});
 
+	it.should('cancel and release open input on checksum failure', async a => {
+		let reason: unknown;
+		const stream = new ReadableStream<Uint8Array>({
+			start(controller) {
+				const tar = configTar('bad');
+				tar[0] = 0;
+				controller.enqueue(tar.subarray(0, 512));
+			},
+			cancel(error) { reason = error; },
+		});
+		const error = await untarStream(stream).catch((e: unknown) => e);
+		a.ok(error instanceof Error && /checksum/i.test(error.message));
+		a.ok(reason === error);
+		a.equal(stream.locked, false);
+	});
+
 	for (const reject of [false, true]) {
 		it.should(`cancel malformed open input and preserve the parse error (cancel rejects: ${reject})`, async a => {
 			let cancelled = 0;
@@ -145,6 +168,7 @@ export default spec('tgz', it => {
 				start(controller) {
 					const header = new Uint8Array(512);
 					header[0] = 97;
+					checksum(header);
 					controller.enqueue(header);
 				},
 				cancel() {
@@ -170,6 +194,7 @@ export default spec('tgz', it => {
 		tar.set(encoder.encode('PaxHeader'));
 		tar.set(encoder.encode(data.length.toString(8)), 124);
 		tar[156] = type.charCodeAt(0);
+		checksum(tar);
 		tar.set(data, 512);
 		tar.set(files, offset);
 		return tar;
@@ -181,6 +206,7 @@ export default spec('tgz', it => {
 			const name = tar.subarray(i * 1024, i * 1024 + 100);
 			name.fill(0);
 			name.set(encoder.encode(path));
+			checksum(tar.subarray(i * 1024));
 		});
 		return tar;
 	};
@@ -199,6 +225,7 @@ export default spec('tgz', it => {
 		it.should(`retain an empty file named only U+FEFF with ${name}`, async a => {
 			const tar = namedTar('\uFEFF', 'after');
 			tar.set(encoder.encode('00000000000'), 124);
+			checksum(tar);
 			tar.copyWithin(512, 1024);
 			const files = await extract(tar);
 			a.equalValues(files.map(f => [f.path, ...f.content]), [
@@ -222,6 +249,7 @@ export default spec('tgz', it => {
 		tar.set(configTar('binary').subarray(0, 512));
 		tar.set(encoder.encode(size.toString(8).padStart(11, '0')), 124);
 		tar.set(encoder.encode((1704067200).toString(8)), 136);
+		checksum(tar);
 		for (let i = 0; i < size; i++) tar[512 + i] = i ^ (i >> 16);
 		tar.set(sentinel, offset);
 		return tar;
@@ -322,6 +350,22 @@ export default spec('tgz', it => {
 		['tgz', (tar: Uint8Array) =>
 			tgz(chunksOf(tar, 137).pipeThrough(new CompressionStream('gzip')))],
 	] as const) {
+		it.should(`reject damaged tar headers via ${name}`, async a => {
+			const tar = namedTar('first', 'second');
+			const files = await extract(tar);
+			a.equalValues(files.map(f => [f.path, ...f.content]), [['first', 97], ['second', 98]]);
+			for (const offset of [0, 134, 1024, 1024 + 134, 148]) {
+				const damaged = tar.slice();
+				damaged[offset] = offset === 148 ? 56 : 48;
+				const error = await extract(damaged).catch((e: unknown) => e);
+				a.ok(error instanceof Error && /checksum/i.test(error.message));
+			}
+			const metadata = paxTar('16 path=renamed\n');
+			metadata[0] = 0;
+			const error = await extract(metadata).catch((e: unknown) => e);
+			a.ok(error instanceof Error && /checksum/i.test(error.message));
+		});
+
 		for (const stored of [0, 1]) {
 			it.should(`reject GNU type S with ${stored} stored bytes via ${name}`, async a => {
 				const ordinary = namedTar('before', 'after');
@@ -339,6 +383,7 @@ export default spec('tgz', it => {
 				sparse.set(encoder.encode('00000040000'), 386 + stored * 24);
 				sparse.set(encoder.encode('00000000000'), 398 + stored * 24);
 				sparse.set(encoder.encode('00000040000'), 483);
+				checksum(sparse);
 
 				const tar = new Uint8Array(ordinary.length + sparse.length);
 				tar.set(ordinary.subarray(0, 1024));
@@ -364,6 +409,7 @@ export default spec('tgz', it => {
 					entry.set(encoder.encode('00000001001'), 124);
 					entry.set(encoder.encode('1\n9\n1\n'), 512);
 					entry[1024] = 97;
+					checksum(entry);
 				}
 				const sparse = paxTar(records, 'x', entry);
 				const tar = new Uint8Array(1024 + sparse.length);
@@ -437,6 +483,7 @@ export default spec('tgz', it => {
 			const link = configTar('').slice(0, 512);
 			link[124 + 10] = 48;
 			link[156] = 50;
+			checksum(link);
 			a.equal((await extract(paxTar('target\0', 'K', link))).length, 0);
 		});
 
@@ -456,6 +503,7 @@ export default spec('tgz', it => {
 	it.should('preserve USTAR modification dates including epoch zero', async a => {
 		const tar = configTar('recent', 'epoch');
 		tar.set(encoder.encode((1704067200).toString(8)), 136);
+		checksum(tar);
 		const compressed = chunksOf(tar, 137).pipeThrough(new CompressionStream('gzip'));
 		const gzip = new Uint8Array(await new Response(compressed).arrayBuffer());
 		for (const files of [
@@ -492,7 +540,10 @@ export default spec('tgz', it => {
 
 	const timedEntries = () => {
 		const entries = configTar('first', 'second', 'third');
-		for (let i = 0; i < 3; i++) entries[i * 1024 + 146] = 55;
+		for (let i = 0; i < 3; i++) {
+			entries[i * 1024 + 146] = 55;
+			checksum(entries.subarray(i * 1024));
+		}
 		return entries;
 	};
 
@@ -500,6 +551,8 @@ export default spec('tgz', it => {
 		const entries = timedEntries();
 		entries.fill(0xff, 136, 148);
 		entries.set([0x80, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0], 1024 + 136);
+		checksum(entries);
+		checksum(entries.subarray(1024));
 		return entries;
 	};
 
@@ -523,6 +576,8 @@ export default spec('tgz', it => {
 		const tar = gnuEntries();
 		tar[137] = 0;
 		tar[1024 + 137] = 1;
+		checksum(tar);
+		checksum(tar.subarray(1024));
 		const files = await untar(tar);
 		a.ok(Number.isNaN(files[0]?.lastModified.getTime()));
 		a.ok(Number.isNaN(files[1]?.lastModified.getTime()));
@@ -598,11 +653,13 @@ export default spec('tgz', it => {
 			const entries = configTar('first', 'second');
 			entries[146] = 55;
 			entries[1024 + 146] = 50;
+			checksum(entries.subarray(1024));
 			if (time === undefined) {
 				entries[156] = 53;
 				entries[134] = 48;
 				entries.copyWithin(512, 1024);
 			}
+			checksum(entries);
 			const tar = paxTar(records, 'x', entries);
 			const expected = [['second/config.json', 98, 2000]];
 			if (time !== undefined) expected.unshift([path, 97, time]);
@@ -624,6 +681,7 @@ export default spec('tgz', it => {
 		const entries = new Uint8Array(next + 1024);
 		entries.set(files.subarray(0, 512));
 		if (content.length) entries.set(encoder.encode('00000000000'), 124);
+		checksum(entries);
 		entries.set(content, 512);
 		entries.set(files.subarray(1024, 2048), next);
 		return paxTar(records, 'x', entries);
@@ -641,6 +699,7 @@ export default spec('tgz', it => {
 		for (const data of [listing, listing.repeat(12), '']) {
 			const after = configTar('after');
 			after.set(encoder.encode('00000000012'), 136);
+			checksum(after);
 			const directory = paxTar(data, 'D', after);
 			const local = paxTar('13 path=dir/\n11 mtime=5\n', 'x', directory);
 			const tar = new Uint8Array(1024 + local.length);
@@ -663,12 +722,6 @@ export default spec('tgz', it => {
 				a.ok(error instanceof Error && error.message === 'Truncated GNU directory');
 			}
 	});
-
-	const checksum = (entry: Uint8Array) => {
-		entry.fill(32, 148, 156);
-		const sum = entry.subarray(0, 512).reduce((n, byte) => n + byte, 0);
-		entry.set(encoder.encode(sum.toString(8).padStart(6, '0') + '\0 '), 148);
-	};
 
 	it.should('reject malformed octal sizes even after a valid file', async a => {
 		for (const field of ['00000000018', '0000000001x', '-0000000001', '1\0x']) {
@@ -708,7 +761,6 @@ export default spec('tgz', it => {
 			new DataView(tar.buffer).setBigUint64(128, BigInt(declared));
 		}
 		checksum(tar);
-		checksum(tar.subarray(512 + Math.ceil(size / 512) * 512));
 		return tar;
 	};
 
@@ -726,7 +778,6 @@ export default spec('tgz', it => {
 
 	it.should('override a GNU size with PAX for one member only', async a => {
 		const tar = paxTar('9 size=0\n', 'x', gnuSizedTar(0, 513));
-		checksum(tar);
 		for (const extract of extractors(tar))
 			a.equalValues(
 				(await extract()).map(f => [f.path, ...f.content]),
@@ -887,6 +938,7 @@ export default spec('tgz', it => {
 		const tar = await asciiTar();
 		setPrefix(tar.subarray(1024), 'ignored');
 		tar.set(encoder.encode('ignored'), 2048 + 345);
+		checksum(tar.subarray(2048));
 		const files = await untar(tar);
 		a.equalValues(files.map(f => f.path), ['a'.repeat(120), 'next']);
 	});

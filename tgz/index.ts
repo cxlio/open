@@ -15,6 +15,26 @@ function isMetadata(type: string) {
 	return type === 'L' || type === 'K' || type === 'x' || type === 'g';
 }
 
+function validateChecksum(buffer: Uint8Array) {
+	let sum = 8 * 32;
+	for (let i = 0; i < 148; i++) sum += buffer[i] ?? 0;
+	for (let i = 156; i < 512; i++) sum += buffer[i] ?? 0;
+	if (sum === 8 * 32 && !buffer.subarray(148, 156).some(Boolean)) return;
+
+	let i = 148;
+	while (i < 156 && buffer[i] === 32) i++;
+	let stored = 0;
+	while (i < 156) {
+		const digit = (buffer[i] ?? 0) - 48;
+		if (digit < 0 || digit > 7) break;
+		stored = stored * 8 + digit;
+		i++;
+	}
+	while (i < 156 && (buffer[i] === 32 || buffer[i] === 0)) i++;
+	if (i !== 156 || stored !== sum)
+		throw new Error('Invalid tar header checksum');
+}
+
 function pad512(n: number) {
 	const r = n % 512;
 	return n + (r && 512 - r);
@@ -175,6 +195,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 				expected = 512;
 				continue;
 			}
+			validateChecksum(buffer);
 			let path = string(buffer, 0, 100, pathDecoder);
 			if (path) {
 				const type = string(buffer, 156, 1);

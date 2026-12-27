@@ -89,37 +89,60 @@ function globToRegexString(pattern: string, options: Options = {}): string {
 	if (matchesNothing) return '(?!)';
 	if (!glob) return '[\\s\\S]*';
 
-	const positive = options.gitignore && glob.includes('|') && !/[\\"[({]/.test(glob)
-		? compileAlternatives(glob.split('|'), options, negate)
-		: compilePositive(glob, options, negate);
+	const branches = options.gitignore && simpleAlternatives(glob);
+	const positive = branches
+		? compileAlternatives(branches, options, negate, glob.startsWith('{'))
+		: compilePositive(glob, options, negate, false);
 	return negate ? `^(?:(?!${positive})[\\s\\S]*)$` : positive;
 }
 
-function compileAlternatives(branches: string[], options: Options, negate: boolean) {
+function simpleAlternatives(glob: string) {
+	if (glob.includes('|') && !/[\\"[({]/.test(glob)) return glob.split('|');
+	if (glob.startsWith('{') && glob.endsWith('}') && glob.includes(',')) {
+		const list = glob.slice(1, -1);
+		if (!/[\\"[({}]/.test(list)) return list.split(',');
+	}
+}
+
+function compileAlternatives(
+	branches: string[],
+	options: Options,
+	negate: boolean,
+	braceList: boolean,
+) {
 	const parts = branches.map(branch =>
-		/^\/*$/.test(branch) ? '(?!)' : compilePositive(branch, options, negate),
+		/^\/*$/.test(branch) ? '(?!)' : compilePositive(branch, options, negate, braceList),
 	);
 	return `(?:${parts.join('|')})`;
 }
 
-function isBareLiteral(glob: string) {
+function isBareLiteral(glob: string, hasRange: boolean) {
+	if (hasRange) return false;
 	return (
 		/^(?:[^/\\*?[(|{"]|\\[^/0-9])*$/.test(glob) ||
 		/^"(?:[^/\\"]|\\[^/0-9])+"$/.test(glob)
 	);
 }
 
-function compilePositive(pattern: string, options: Options, negate: boolean): string {
+function compilePositive(
+	pattern: string,
+	options: Options,
+	negate: boolean,
+	braceList: boolean,
+): string {
 	const { matchBase, gitignore } = options;
 	const anchoredToRoot = gitignore && pattern.startsWith('/');
 	const dirOnly = gitignore && pattern.endsWith('/');
 	const offset = anchoredToRoot ? 1 : 0;
 	const glob = pattern.slice(offset, dirOnly ? -1 : pattern.length);
 	let branches: string[] | undefined;
+	let braceBranches: string[] | undefined;
+	let braceStart = 1;
 	let patternStart = 0;
 	const len = glob.length;
 	let reStr = '';
 	let inGroup = 0;
+	let hasRange = false;
 	let inParens = 0;
 	let hasTopLevelAlternation = false;
 	let lastSeparator = -1;
@@ -320,7 +343,8 @@ function compilePositive(pattern: string, options: Options, negate: boolean): st
 		if (modifier) modifierIndex = i;
 		switch (c) {
 			case '.':
-				if (inGroup && !inQuotes && la === '.') {
+				if ((inGroup || braceList) && !inQuotes && la === '.') {
+					hasRange = true;
 					const prev = glob[i - 1];
 					reStr =
 						reStr.slice(0, reStr.length - 1) +
@@ -441,6 +465,11 @@ function compilePositive(pattern: string, options: Options, negate: boolean): st
 		return -1;
 	}
 
+	function startBraceList() {
+		if (gitignore && i === 0 && pattern === glob && glob.endsWith('}'))
+			braceBranches = [];
+	}
+
 	function parseGroup(c: string, la: string | undefined) {
 		switch (c) {
 			case '(':
@@ -487,6 +516,7 @@ function compilePositive(pattern: string, options: Options, negate: boolean): st
 			case '{': {
 				const delimiter = braceDelimiter();
 				if (delimiter !== -1) {
+					startBraceList();
 					inGroup++;
 					openGroup();
 					reStr += '(?:';
@@ -500,6 +530,7 @@ function compilePositive(pattern: string, options: Options, negate: boolean): st
 			case '}':
 				if (inGroup) {
 					inGroup--;
+					if (!inGroup && i !== len - 1) braceBranches = undefined;
 					closeGroup(la);
 					reStr += ')';
 					if (la === '+') {
@@ -542,6 +573,10 @@ function compilePositive(pattern: string, options: Options, negate: boolean): st
 				return true;
 			case ',':
 				if (inGroup) {
+					if (braceBranches && inGroup === 1 && !inParens) {
+						braceBranches.push(glob.slice(braceStart, i));
+						braceStart = i + 1;
+					}
 					nextBranch();
 					reStr += '|';
 				} else {
@@ -676,10 +711,18 @@ function compilePositive(pattern: string, options: Options, negate: boolean): st
 		i++;
 	}
 
-	if (branches) {
-		branches.push(pattern.slice(patternStart));
-		return compileAlternatives(branches, options, negate);
+	function finishAlternatives() {
+		if (branches) branches.push(pattern.slice(patternStart));
+		else if (braceBranches?.length && !inGroup) {
+			braceBranches.push(glob.slice(braceStart, -1));
+			branches = braceBranches;
+			braceList = true;
+		}
+		return branches;
 	}
+
+	const alternatives = finishAlternatives();
+	if (alternatives) return compileAlternatives(alternatives, options, negate, braceList);
 
 	// --- gitignore postprocessing / anchoring ---
 	const effectiveMatchBase =
@@ -691,7 +734,7 @@ function compilePositive(pattern: string, options: Options, negate: boolean): st
 			: '(?:^|/)'
 		: '^';
 
-	const bareLiteral = gitignore && isBareLiteral(glob);
+	const bareLiteral = gitignore && isBareLiteral(glob, hasRange);
 	const suffix = dirOnly || bareLiteral ? '(?:/[\\s\\S]*)?$' : '/?$';
 
 	return `${prefix}${groupAlternatives()}${suffix}`;

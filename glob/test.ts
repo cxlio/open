@@ -650,6 +650,51 @@ export default spec('glob', s => {
 		isNotMatch(a, 'dist/a.js', 'dist', { matchBase: true });
 	});
 
+	s.test('gitignore applies path rules to each whole-pattern brace alternative', a => {
+		const options = { gitignore: true };
+		const paths = [
+			'dist/index.js', 'app/dist/index.js', 'app/debug.log', 'dist', 'debug.log',
+			'dist-old/index.js', 'app/debug.log/file.js', 'debug.log.bak',
+		];
+		for (const dir of ['dist/', '/dist/']) {
+			const array = globToRegex([dir, '*.log'], options);
+			const expected = paths.slice(0, 5).filter(path =>
+				dir === 'dist/' || path !== 'app/dist/index.js',
+			);
+			a.equalValues(paths.filter(path => array.test(path)), expected);
+			for (const pattern of [`{${dir},*.log}`, `{*.log,${dir}}`]) {
+				for (const path of paths) {
+					const match = array.test(path);
+					(match ? isMatch : isNotMatch)(a, path, pattern, options);
+					(match ? isNotMatch : isMatch)(a, path, '!' + pattern, options);
+				}
+			}
+		}
+	});
+
+	s.test('gitignore keeps ranges inside whole-pattern brace alternatives', a => {
+		const options = { gitignore: true };
+		for (const pattern of ['{v1..3,latest}', '{v1..3,"a,b"}', '{dist/,v1..3}', '{v1..3|latest,stable}', '{"a,b",latest|v1..3}']) {
+			isMatch(a, 'app/v2', pattern, options);
+			isNotMatch(a, 'app/v2/file', pattern, options);
+			isNotMatch(a, 'app/v4', pattern, options);
+			isNotMatch(a, 'app/v2', '!' + pattern, options);
+		}
+	});
+
+	s.test('gitignore respects brace list boundaries and literal commas', a => {
+		const options = { gitignore: true };
+		isMatch(a, 'app/a,b/file', '{"a,b"/,*.log}', options);
+		isMatch(a, 'app/a,b/file', '{a\\,b/,*.log}', options);
+		isMatch(a, 'app/,/file', '{[,x]/,*.log}', options);
+		isMatch(a, 'app/src/file', '{{src,lib}/,*.log}', options);
+		isNotMatch(a, 'app/debug.log', '{dist/,*.log}');
+		isNotMatch(a, 'app/debug.log', 'src/{dist/,*.log}', options);
+		isNotMatch(a, 'app/debug.log', '{dist/,*.log}.bak', options);
+		isNotMatch(a, 'app/debug.log', '"{dist/,*.log}"', options);
+		isMatch(a, 'app/12', '{10..15}', options);
+	});
+
 	s.test('gitignore', a => {
 		const options = { gitignore: true };
 		isMatch(a, 'dist', 'dist/', options);

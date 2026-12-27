@@ -754,9 +754,24 @@ export default spec('glob', s => {
 		isMatch(a, 'app/src/cache/a', 'cache/', options);
 	});
 
+	s.test('gitignore treats escaped letters as literals', a => {
+		const options = { gitignore: true };
+		const directory = '\\build/';
+		const report = 'report-\\d.csv';
+		for (const prefix of ['', 'pkg/']) {
+			isMatch(a, prefix + 'build/index.ts', directory, options);
+			isNotMatch(a, prefix + 'uild/index.ts', directory, options);
+			isMatch(a, prefix + 'report-d.csv', report, options);
+			isNotMatch(a, prefix + 'report-5.csv', report, options);
+		}
+		isMatch(a, 'report-5.csv', report);
+		isNotMatch(a, 'report-d.csv', report);
+	});
+
 	s.test('gitignore matches descendants of escaped literal names', a => {
 		const options = { gitignore: true };
 		for (const [pattern, name] of [
+			['\\build', 'build'],
 			['\\#cache', '#cache'],
 			['\\!cache', '!cache'],
 			['\\#foo\\*', '#foo*'],

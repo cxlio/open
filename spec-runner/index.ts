@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { lstatSync, readlinkSync, realpathSync } from 'fs';
+import { lstatSync, readlinkSync, realpathSync, statSync } from 'fs';
 import { basename, dirname, isAbsolute, resolve, sep } from 'path';
 import {
 	program,
@@ -132,19 +132,24 @@ function destination(path: string, depth = 0): string {
 	return resolve(destination(parent, depth), basename(path));
 }
 
+function fileIdentity(path: string) {
+	const stat = statSync(path, { bigint: true, throwIfNoEntry: false });
+	return stat && `${stat.dev}:${stat.ino}`;
+}
+
 function validateReportPaths(config: SpecRunner) {
 	const report = config.reportPath;
 	const document = config.documentPath;
 	const entries = [config.entryFile, ...(config.additionalEntries ?? [])];
-	for (const normalize of [resolve, destination] as const) {
+	for (const normalize of [resolve, destination, fileIdentity] as const) {
 		const json = normalize(report);
 		const html = document && normalize(document);
-		if (json === html)
+		if (json !== undefined && json === html)
 			throw new Error(`--reportPath and --documentPath conflict: ${resolve(report)}`);
 
 		for (const entry of entries) {
 			const path = normalize(resolve(entry));
-			if (path === json || path === html) {
+			if (path !== undefined && (path === json || path === html)) {
 				const option = path === json ? '--reportPath' : '--documentPath';
 				throw new Error(`${option} conflicts with suite entry: ${resolve(entry)}`);
 			}

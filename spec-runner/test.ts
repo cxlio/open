@@ -19,7 +19,7 @@ import {
 } from './specification.js';
 import { createHash } from 'crypto';
 import { PNG } from 'pngjs';
-import { mkdir, mkdtemp, readdir, readFile, readlink, rename, rm, stat, symlink, writeFile } from 'fs/promises';
+import { link, mkdir, mkdtemp, readdir, readFile, readlink, rename, rm, stat, symlink, writeFile } from 'fs/promises';
 import { existsSync } from 'fs';
 import { execFile, type ChildProcess } from 'child_process';
 import { channel } from 'node:diagnostics_channel';
@@ -1708,6 +1708,45 @@ export default spec('passing', s => s.ok(true));`;
 				await rm(dir, { recursive: true, force: true });
 			}
 		});
+
+	s.test('CLI report collisions via hard links', async a => {
+		const dir = await mkdtemp(join(import.meta.dirname, 'report-cli-'));
+		const path = (file: string) => join(dir, file);
+		const cli = (...args: string[]) => runFailingCli(
+			['--node', '--ignoreCoverage', ...args], [], process.env, 5000, dir,
+		);
+		try {
+			const originals = ['test.js', 'second.js', 'existing'];
+			for (const file of originals) await writeFile(path(file), reportFixture);
+			await link(path('test.js'), path('test-report.json'));
+			await link(path('second.js'), path('second-link'));
+			await link(path('existing'), path('other'));
+			const before = (await readdir(dir)).sort();
+			for (const [args, option, conflict, file] of [
+				[[], '--reportPath', 'entry', 'test.js'],
+				[['--reportPath', 'new', '--documentPath', 'test-report.json'], '--documentPath', 'entry', 'test.js'],
+				[['test.js', 'second.js', '--reportPath', 'second-link'], '--reportPath', 'entry', 'second.js'],
+				[['test.js', 'second.js', '--reportPath', 'new', '--documentPath', 'second-link'], '--documentPath', 'entry', 'second.js'],
+				[['--reportPath', 'existing', '--documentPath', 'other'], '--reportPath', '--documentPath', 'existing'],
+			] as const) {
+				const { code, stderr } = await cli(...args);
+				a.equal(code, 1, stderr);
+				for (const part of [option, conflict, path(file)])
+					a.ok(stderr.includes(part), stderr);
+				a.equal((await readdir(dir)).sort().join(), before.join());
+				for (const file of before)
+					a.equal(await readFile(path(file), 'utf8'), reportFixture);
+			}
+			const { code, stderr } = await cli('--reportPath', 'existing', '--documentPath', 'fresh');
+			a.equal(code, undefined, stderr);
+			const report: Report = JSON.parse(await readFile(path('existing'), 'utf8'));
+			a.ok(report.success);
+			a.ok((await readFile(path('fresh'), 'utf8')).startsWith('<!doctype html>'));
+			a.equal(await readFile(path('test.js'), 'utf8'), reportFixture);
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
 
 	s.test('Node CLI entries', async a => {
 		const dir = await mkdtemp(join(import.meta.dirname, 'node-cli-'));

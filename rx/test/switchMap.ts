@@ -4,6 +4,7 @@ import {
 	concat,
 	defer,
 	type Observable,
+	type Operator,
 	observable,
 	of,
 	subject,
@@ -207,6 +208,18 @@ export default spec('switchMap', it => {
 		a.equalValues(events, ['latest', 'complete']);
 	});
 
+	it.should('infer the resolved type of Promise projections', async a => {
+		const format = (n: number) => Promise.resolve(n.toFixed());
+		const source = of(42);
+		const operator = switchMap(format);
+		const piped = source.pipe(switchMap(format));
+		const method = source.switchMap(format);
+
+		a.equal(await (operator satisfies Operator<number, string>)(source), '42');
+		a.equal(await (piped satisfies Observable<string>), '42');
+		a.equal(await (method satisfies Observable<string>), '42');
+	});
+
 	it.should('check the source independently of the projected type', async a => {
 		const format = (n: number) => of(n.toFixed());
 		const mixed = (n: number) => (n > 0 ? of('yes') : Promise.resolve(false));
@@ -217,7 +230,6 @@ export default spec('switchMap', it => {
 		a.equal(await formatted, '42');
 		a.equal(await result, 'yes');
 		a.equal(await source.switchMap(format), '42');
-		a.equal(await source.pipe(switchMap((n: number) => Promise.resolve(n))), 42);
 
 		// @ts-expect-error String sources cannot feed number projections
 		of('wrong').pipe(switchMap(format));

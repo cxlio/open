@@ -91,7 +91,7 @@ export function buildTargets(
 	if (availableTargets) {
 		const available = new Set(availableTargets);
 		const unknown = targets.find(target => !available.has(target));
-		if (unknown) {
+		if (unknown !== undefined) {
 			const type = unknown.startsWith('--') ? 'option' : 'target';
 			throw new Error(
 				`Unknown build ${type} "${unknown}". Available targets: ${[...available].join(', ')}`,

@@ -233,7 +233,7 @@ function parseValue(param: Parameter, value: string | undefined): ParsedValue {
 	if (param.type === 'number')
 		return value === undefined ? 0 : parseInt(value);
 	if (param.type === 'string')
-		return value === undefined ? '' : unquote(value);
+		return value ?? '';
 
 	return true;
 }
@@ -247,9 +247,12 @@ function setParam(
 	result: ParsedParameters,
 	[key, param]: [string, Parameter | undefined],
 	value: string | undefined,
+	source: 'raw' | 'argv' | 'group',
 ) {
 	if (!param) throw new Error(`Parameter "${String(key)}" not supported`);
 
+	if (source === 'raw' && value !== undefined && param.type !== 'number')
+		value = unquote(value);
 	const newValue = parseValue(param, value);
 	const lastValue = result[key];
 
@@ -259,8 +262,12 @@ function setParam(
 		);
 
 	// handle rest parameter after boolean
-	if (value && (param.type === 'boolean' || param.type === undefined))
-		result.$.push(unquote(value));
+	if (
+		source !== 'group' &&
+		value !== undefined &&
+		(param.type === 'boolean' || param.type === undefined)
+	)
+		result.$.push(value);
 
 	if (lastValue === undefined)
 		result[key] = param.many ? [newValue] : newValue;
@@ -290,11 +297,11 @@ export function parseParameters(
 			multipleShort
 				.split('')
 				.forEach(p =>
-					setParam(result, findParameter(parameters, p), ''),
+					setParam(result, findParameter(parameters, p), '', 'group'),
 				);
 		else if (short)
-			setParam(result, findParameter(parameters, short), shortValue);
-		else if (long) setParam(result, [long, parameters[long]], longValue);
+			setParam(result, findParameter(parameters, short), shortValue, 'raw');
+		else if (long) setParam(result, [long, parameters[long]], longValue, 'raw');
 		else if (restValue) result.$.push(unquote(restValue));
 		else throw new Error('Invalid parameter');
 	}
@@ -329,7 +336,7 @@ export function parseArgvTokens(
 
 	for (let i = 0; i < argv.length; i++) {
 		const token = argv[i];
-		if (!token) continue;
+		if (token === undefined) continue;
 
 		if (token === '--') {
 			for (const value of argv.slice(i + 1)) result.$.push(value);
@@ -353,7 +360,7 @@ export function parseArgvTokens(
 				equals,
 				argv[i + 1],
 			);
-			setParam(result, [key, param], value);
+			setParam(result, [key, param], value, 'argv');
 			if (equals === -1 && value !== undefined) i++;
 			continue;
 		}
@@ -362,7 +369,7 @@ export function parseArgvTokens(
 			token
 				.slice(1)
 				.split('')
-				.forEach(p => setParam(result, findParameter(parameters, p), ''));
+				.forEach(p => setParam(result, findParameter(parameters, p), '', 'group'));
 			continue;
 		}
 
@@ -379,7 +386,7 @@ export function parseArgvTokens(
 				equals,
 				argv[i + 1],
 			);
-			setParam(result, param, value);
+			setParam(result, param, value, 'argv');
 			if (equals === -1 && value !== undefined) i++;
 			continue;
 		}

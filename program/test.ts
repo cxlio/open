@@ -159,6 +159,43 @@ export default spec('program', s => {
 			verbose: { short: 'v', type: 'boolean', help: 'verbose' },
 		} as const;
 
+		const options = {
+			node: { short: 'n', type: 'boolean', help: 'node' },
+			verbose: numeric.verbose,
+			grep: { short: 'g', type: 'string', help: 'grep' },
+		} as const;
+
+		a.test('keeps empty positionals in order', a => {
+			const argv = ['', 'a', '', '', 'b', ''];
+			a.equalValues(parseArgv(options, argv).$, argv);
+		});
+
+		a.test('keeps positionals after boolean flags verbatim', a => {
+			for (const flag of ['--node', '-n'])
+				for (const value of ['', '"file"']) {
+					const result = parseArgv(options, [flag, value]);
+					a.equal(result.node, true);
+					a.equalValues(result.$, [value]);
+				}
+		});
+
+		a.test('keeps string option values verbatim', a => {
+			for (const flag of ['--grep', '-g'])
+				for (const value of ['', '"test"'])
+					for (const argv of [[flag, value], [`${flag}=${value}`]]) {
+						const result = parseArgv(options, argv);
+						a.equal(result.grep, value);
+						a.equalValues(result.$, []);
+					}
+		});
+
+		a.test('grouped flags add no positionals', a => {
+			const result = parseArgv(options, ['-nv']);
+			a.equal(result.node, true);
+			a.equal(result.verbose, true);
+			a.equalValues(result.$, []);
+		});
+
 		a.test('accepts negative integers after numeric options', a => {
 			const expected = parseArgv(numeric, ['--offset=-12']);
 			a.equal(expected.offset, -12);

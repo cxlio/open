@@ -1233,6 +1233,12 @@ void unused;
 			});
 		});
 
+		it.should('reject an empty target before other targets', a => {
+			a.throws(() => buildTargets(['', 'tset'], ['test']), {
+				message: 'Unknown build target "". Available targets: test',
+			});
+		});
+
 		it.should('reject unknown option', a => {
 			a.throws(() => buildTargets(['--json'], ['test', 'lint']), {
 				message:

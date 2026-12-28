@@ -313,20 +313,23 @@ function takesValue(param: Parameter) {
 	return param.type === 'string' || param.type === 'number';
 }
 
-function lastShortIndex(
+function inlineShortGroup(
 	parameters: Record<string, Parameter>,
 	token: string,
 	equals: number,
 ) {
-	if (equals === -1) return token.length - 1;
-	if (equals <= 2) return 1;
-
-	const last = equals - 1;
-	for (let i = 1; i <= last; i++) {
-		const member = lookupParameter(parameters, token.charAt(i));
-		if (!member || takesValue(member[1]) !== (i === last)) return 1;
+	const first = findParameter(parameters, token.charAt(1));
+	const flags = [first];
+	if (!takesValue(first[1])) {
+		for (let i = 2; i < equals; i++) {
+			const member = lookupParameter(parameters, token.charAt(i));
+			const last = i === equals - 1;
+			if (!member || takesValue(member[1]) !== last) break;
+			if (last) return { flags, param: member };
+			flags.push(member);
+		}
 	}
-	return last;
+	return { flags: [], param: first };
 }
 
 function argvOptionValue(
@@ -387,7 +390,14 @@ export function parseArgvTokens(
 
 		if (token.startsWith('-') && token.length > 1) {
 			const equals = token.indexOf('=');
-			const last = lastShortIndex(parameters, token, equals);
+			if (equals > 2) {
+				const { flags, param } = inlineShortGroup(parameters, token, equals);
+				for (const flag of flags) setParam(result, flag, '', 'group');
+				setParam(result, param, token.slice(equals + 1), 'argv');
+				continue;
+			}
+
+			const last = equals === -1 ? token.length - 1 : 1;
 			let flagsOnly = true;
 			for (let j = 1; j < last; j++) {
 				const member = findParameter(parameters, token.charAt(j));

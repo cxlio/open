@@ -347,6 +347,25 @@ export default spec('program', s => {
 			}
 		});
 
+		a.test('looks up grouped inline options only once', a => {
+			let reads = 0;
+			const params = {
+				verbose: {
+					...options.verbose,
+					get short() {
+						reads++;
+						return options.verbose.short;
+					},
+				},
+				grep: options.grep,
+			};
+			const grouped = parseArgv(params, ['-vg=x']);
+			const groupedReads = reads;
+			reads = 0;
+			a.equalValues(grouped, parseArgv(params, ['-v', '-g=x']));
+			a.equal(groupedReads, reads);
+		});
+
 		a.test('applies repetition rules to grouped inline values', a => {
 			const argv = ['-g=first', '-nvg=second'];
 			const result = parseArgv(

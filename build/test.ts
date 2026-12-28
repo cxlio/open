@@ -374,7 +374,7 @@ registerHooks({
 		}
 	});
 
-	suite.addTest(spec('batch CLI builds', async it => {
+	integration.addTest(spec('batch CLI builds', async it => {
 		const { dir, packageDir } = await createAuditFixture({
 			compilerOptions: { ...requiredRootCompilerOptions, types: [] },
 			files: [],

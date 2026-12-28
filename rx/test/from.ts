@@ -160,6 +160,13 @@ export default spec('from', s => {
 	}
 
 	for (const [kind, promise] of [
+		['promises with overridden catch', (value: number | Error) => {
+			const input = value instanceof Error ? Promise.reject<number>(value) : Promise.resolve(value);
+			input.catch = () => {
+				throw new Error('unexpected catch call');
+			};
+			return input;
+		}],
 		['foreign promises', foreignPromise],
 		['same-realm Promise proxies', proxyPromise],
 	] as const) {

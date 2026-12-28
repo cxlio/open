@@ -650,16 +650,15 @@ function registerTeardown<T>(subs: Subscriber<T>, subscription: Subscription) {
 const ignoreRejection = () => undefined;
 
 function handlePromiseRejection(input: object | string): input is Promise<unknown> {
-	if (input instanceof Promise) {
-		input.catch(ignoreRejection);
-		return true;
-	}
-	if (typeof input !== 'object' || !('then' in input) || !('catch' in input))
+	const local = input instanceof Promise;
+	if (!local && (typeof input !== 'object' || !('then' in input) || !('catch' in input)))
 		return false;
 	try {
 		return Boolean(Promise.prototype.then.call(input, undefined, ignoreRejection));
 	} catch {
-		return false;
+		if (!local) return false;
+		input.catch(ignoreRejection);
+		return true;
 	}
 }
 

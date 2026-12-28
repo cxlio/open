@@ -1,7 +1,7 @@
 import { readFile, mkdir } from 'fs/promises';
 import { join } from 'path';
 import { spawn, type SpawnOptions } from 'child_process';
-import * as readline from 'node:readline/promises';
+import * as readline from 'node:readline';
 import { inspect } from 'util';
 
 inspect.defaultOptions.depth = null;
@@ -456,12 +456,23 @@ export async function input({
 
 	if (!mask) {
 		const rl = readline.createInterface({
+			terminal: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+			prompt: '',
 			input: process.stdin,
 			output: process.stdout,
 		});
+		const { promise, resolve, reject } = Promise.withResolvers<string>();
+		const onClose = () => reject(new Error('End of input'));
 		try {
-			return await rl.question('');
+			rl.once('line', resolve);
+			rl.once('close', onClose);
+			rl.once('error', reject);
+			if (process.stdin.readableEnded) onClose();
+			return await promise;
 		} finally {
+			rl.off('line', resolve);
+			rl.off('close', onClose);
+			rl.off('error', reject);
 			rl.close();
 		}
 	}

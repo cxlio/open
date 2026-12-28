@@ -7,6 +7,7 @@ import { resolve } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { finished } from 'node:stream/promises';
 import { mock } from 'node:test';
+import { promisify } from 'node:util';
 import { spec } from '@cxl/spec';
 import {
 	formatHelp,
@@ -75,6 +76,43 @@ function maskedInput(chunks: string[]) {
 }
 
 export default spec('program', s => {
+	for (const [data, expected, tty] of [
+		['Alice', { value: 'Alice' }],
+		['Alice', { value: 'Alice' }, true],
+		['', { error: 'End of input' }],
+		['\n', { value: '' }],
+		['Alice\n', { value: 'Alice' }],
+	] as const) {
+		s.test(`input reads piped ${JSON.stringify(data)}${tty ? ' to TTY' : ''}`, async a => {
+			const url = new URL('./index.js', import.meta.url).href;
+			const script = `
+				import assert from 'node:assert/strict';
+				import { input } from ${JSON.stringify(url)};
+				if (${!!tty}) process.stdout.isTTY = true;
+				const listeners = () => ['data', 'end', 'error'].map(
+					event => process.stdin.listeners(event)
+				);
+				const before = listeners();
+				const result = await input({ prompt: 'Name: ' }).then(
+					value => ({ value }),
+					error => ({ error: error.message })
+				);
+				assert.deepEqual(listeners(), before);
+				console.log(JSON.stringify(result));
+			`;
+			const run = promisify(childProcess.execFile)(
+				process.execPath,
+				['--input-type=module', '-e', script],
+				{ timeout: 3000 },
+			);
+			if (data.endsWith('\n')) run.child.stdin?.write(data);
+			else run.child.stdin?.end(data);
+			const { stdout, stderr } = await run;
+			a.equal(stderr, '');
+			a.equal(stdout, `Name: ${JSON.stringify(expected)}\n`);
+		});
+	}
+
 	for (const chunks of [
 		['example\r'],
 		['example\n'],

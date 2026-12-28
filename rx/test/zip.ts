@@ -1,8 +1,58 @@
 import { cold, expectLog, expectSetupTermination } from './util.js';
-import { zip, from, observable, EMPTY, of, throwError } from '../index.js';
+import { zip, from, subject, observable, EMPTY, of, throwError } from '../index.js';
 import { spec } from '@cxl/spec';
 
 export default spec('zip', it => {
+	it.should('preserve input and tuple order across 512 sources', a => {
+		const sources = Array.from({ length: 512 }, (_, column) =>
+			from(Array.from({ length: 1000 }, (_, row) => row * 512 + column)),
+		);
+		let count = 0;
+		let ordered = true;
+		let completions = 0;
+
+		zip(...sources).subscribe({
+			next(tuple) {
+				if (
+					tuple.length !== sources.length ||
+					tuple.some((value, i) => value !== count * 512 + i)
+				) ordered = false;
+				count++;
+			},
+			complete: () => completions++,
+		});
+
+		a.equal(ordered, true);
+		a.equal(count, 1000);
+		a.equal(completions, 1);
+	});
+
+	it.should('drain the shortest buffer on reentrant arrivals', a => {
+		const last = subject<number>();
+		const events: string[] = [];
+		const tuples = zip(of(1, 2), of(3, 4, 5), last);
+		tuples.subscribe({
+			next(tuple) {
+				events.push(tuple.join());
+				if (tuple[0] === 1) {
+					last.next(7);
+					events.push('returned');
+				}
+			},
+			complete: () => events.push('done'),
+		});
+		a.equal(events.length, 0);
+		last.next(6);
+		a.equal(events.join(';'), '1,3,6;2,4,7;done;returned');
+		tuples.take(1).subscribe(tuple => events.push(tuple.join()));
+		last.next(8);
+		a.equal(events.at(-1), '1,3,8');
+	});
+
+	it.should('complete on an empty input while others are missing', a => {
+		expectLog(a, zip(cold('-----'), cold('--|'), cold('----a')), '--|');
+	});
+
 	it.should('drain a large synchronous backlog in order', a => {
 		const values = Array.from({ length: 100_000 }, (_, i) => i);
 		let count = 0;

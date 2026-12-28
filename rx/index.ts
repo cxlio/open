@@ -65,8 +65,6 @@ export interface Subscription {
 
 // Represents the initial state
 const Undefined = Symbol('undefined');
-// Represents when the observable is ready to complete
-const Terminator = Symbol('terminator');
 
 function storedValue<T>(value: T | typeof Undefined): T;
 function storedValue<T>(value: T | typeof Undefined) {
@@ -1565,18 +1563,25 @@ export function zip(...observables: Observable<unknown>[]) {
 					source,
 					values: new Array<unknown>(),
 					head: 0,
+					completed: false,
 				}));
+				let ready = 0;
+				let exhausted = false;
 
 				function dequeue(bucket: (typeof buffer)[number]) {
 					const { values, head } = bucket;
-					if (values.length === 1) return values.pop();
+					if (head + 1 === values.length) {
+						ready--;
+						if (bucket.completed) exhausted = true;
+						bucket.head = 0;
+						const last = values.pop();
+						values.length = 0;
+						return last;
+					}
 					const value = values[head];
 					values[head] = undefined;
 					bucket.head++;
-					if (bucket.head === values.length) {
-						values.length = 0;
-						bucket.head = 0;
-					} else if (
+					if (
 						bucket.head >= 64 &&
 						bucket.head * 2 >= values.length
 					) {
@@ -1586,29 +1591,25 @@ export function zip(...observables: Observable<unknown>[]) {
 					return value;
 				}
 
-				function flush() {
-					while (!subs.closed) {
-						let ready = true;
-						for (const { values, head } of buffer) {
-							if (head === values.length) ready = false;
-							else if (values[head] === Terminator)
-								return subs.complete();
-						}
-						if (!ready) return;
-						subs.next(buffer.map(dequeue));
-					}
+				function emit() {
+					subs.next(buffer.map(dequeue));
+					if (exhausted) subs.complete();
 				}
+
 				for (const bucket of buffer) {
 					if (subs.closed) break;
 					bucket.source.subscribe({
 						next(val) {
+							if (exhausted) return subs.complete();
+							if (!bucket.values.length) ready++;
 							bucket.values.push(val);
-							flush();
+							if (ready === buffer.length) emit();
 						},
 						error: subs.error,
 						complete() {
-							bucket.values.push(Terminator);
-							flush();
+							bucket.completed = true;
+							if (exhausted || !bucket.values.length)
+								subs.complete();
 						},
 						signal: subs.signal,
 					});

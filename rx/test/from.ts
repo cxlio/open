@@ -186,9 +186,10 @@ export default spec('from', s => {
 	}
 
 	for (const [kind, promise] of [
-		['promises with overridden catch', (value: number | Error) => {
+		['promises with overridden catch', (value: number | Error, onCatch?: () => void) => {
 			const input = value instanceof Error ? Promise.reject<number>(value) : Promise.resolve(value);
 			input.catch = () => {
+				onCatch?.();
 				throw new Error('unexpected catch call');
 			};
 			return input;
@@ -196,22 +197,27 @@ export default spec('from', s => {
 		['foreign promises', foreignPromise],
 		['same-realm Promise proxies', proxyPromise],
 	] as const) {
-		for (const name of ['from', 'switchMap']) {
+		for (const [name, create] of [
+			['from', from],
+			['fromPromise', fromPromise],
+			['fromAsync', (input: Promise<number>) => fromAsync(() => input)],
+			['switchMap', (input: Promise<number>) => of(1).pipe(switchMap(() => input))],
+		] as const) {
 			s.test(`${name} handles ${kind}`, async a => {
 				const reason = new Error(kind);
 				for (const reject of [false, true]) {
-					const input = promise(reject ? reason : 42);
+					let catchCalls = 0;
+					const input = promise(reject ? reason : 42, () => catchCalls++);
 					const events: unknown[] = [];
-					const stream = name === 'from'
-						? from(input)
-						: of(1).pipe(switchMap(() => input));
-					if (name === 'from') await timer(0);
+					const stream = create(input);
+					if (name === 'from' || name === 'fromPromise') await timer(0);
 					stream.subscribe({
 						next: value => events.push('next', value),
 						error: error => events.push('error', error),
 						complete: () => events.push('complete'),
 					});
 					await timer(0);
+					a.equal(catchCalls, 0);
 					a.equal(events.length, reject ? 2 : 3);
 					a.equal(events[0], reject ? 'error' : 'next');
 					a.ok(events[1] === (reject ? reason : 42));

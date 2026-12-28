@@ -649,21 +649,26 @@ function registerTeardown<T>(subs: Subscriber<T>, subscription: Subscription) {
 
 const ignoreRejection = () => undefined;
 
+function handleNativeRejection(input: object | string) {
+	try {
+		return Boolean(Promise.prototype.then.call(input, undefined, ignoreRejection));
+	} catch {
+		return false;
+	}
+}
+
 function handlePromiseRejection(input: object | string): input is Promise<unknown> {
 	const local = input instanceof Promise;
 	if (!local && (typeof input !== 'object' || !('then' in input) || !('catch' in input)))
 		return false;
-	try {
-		return Boolean(Promise.prototype.then.call(input, undefined, ignoreRejection));
-	} catch {
-		if (!local) return false;
-		input.catch(ignoreRejection);
-		return true;
-	}
+	if (handleNativeRejection(input)) return true;
+	if (!local) return false;
+	input.catch(ignoreRejection);
+	return true;
 }
 
 export function fromPromise<T>(input: Promise<T>): Observable<T> {
-	input.catch(ignoreRejection);
+	if (!handleNativeRejection(input)) input.catch(ignoreRejection);
 	return promiseObservable(input);
 }
 

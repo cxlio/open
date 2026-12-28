@@ -1,8 +1,78 @@
 import { expectLog } from './util.js';
-import { first, from, fromAsync, fromIterable, fromPromise, type Observable, of, Signal, take, timer } from '../index.js';
+import { first, from, fromAsync, fromIterable, fromPromise, type Observable, of, Signal, Subject, switchMap, take, timer } from '../index.js';
 import { spec } from '@cxl/spec';
 
+declare const process: {
+	getBuiltinModule(name: 'node:vm'): { runInNewContext(code: string): unknown };
+};
+
 export default spec('from', s => {
+	const ForeignPromise = process
+		.getBuiltinModule('node:vm')
+		.runInNewContext('Promise') as PromiseConstructor;
+
+	for (const name of ['from', 'switchMap']) {
+		s.test(`${name} handles promises from another realm`, async a => {
+			const reason = new Error('foreign');
+			for (const reject of [false, true]) {
+				const input = reject
+					? ForeignPromise.reject<number>(reason)
+					: ForeignPromise.resolve(42);
+				const events: unknown[] = [];
+				const stream = name === 'from'
+					? from(input)
+					: of(1).pipe(switchMap(() => input));
+				stream.subscribe({
+					next: value => events.push('next', value),
+					error: error => events.push('error', error),
+					complete: () => events.push('complete'),
+				});
+				await timer(0);
+				a.equal(events.length, reject ? 2 : 3);
+				a.equal(events[0], reject ? 'error' : 'next');
+				a.ok(events[1] === (reject ? reason : 42));
+				if (!reject) a.equal(events[2], 'complete');
+			}
+		});
+	}
+
+	s.test('handles a discarded foreign rejection after cancellation', async a => {
+		const source = new Subject<number>();
+		const events: unknown[] = [];
+		const sub = source.pipe(switchMap(() => {
+			sub.unsubscribe();
+			return ForeignPromise.reject(new Error('discarded'));
+		})).subscribe({
+			next: value => events.push(value),
+			error: error => events.push(error),
+			complete: () => events.push('complete'),
+		});
+		source.next(1);
+		await timer(0);
+		a.equal(events.length, 0);
+	});
+
+	s.test('keeps Promise-tagged iterables lazy when converted or discarded', a => {
+		const calls: string[] = [];
+		const input = {
+			[Symbol.iterator]: () => ['a', 'b'].values(),
+			[Symbol.toStringTag]: 'Promise',
+			then: () => calls.push('then'),
+			catch: () => calls.push('catch'),
+		};
+		const values: string[] = [];
+		from(input).subscribe(value => values.push(value));
+		a.equalValues(values, ['a', 'b']);
+
+		const source = new Subject<number>();
+		const sub = source.mergeMap(() => {
+			sub.unsubscribe();
+			return input;
+		}).subscribe();
+		source.next(1);
+		a.equal(calls.length, 0);
+	});
+
 	s.test('should create an observable from an array', a => {
 		let current = 10,
 			count = 0;

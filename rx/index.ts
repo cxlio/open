@@ -639,8 +639,22 @@ export function defer<T>(fn: () => Subscribable<T>) {
 
 const ignoreRejection = () => undefined;
 
+function handlePromiseRejection(input: object | string): input is Promise<unknown> {
+	if (typeof input !== 'object' || !('then' in input) || !('catch' in input))
+		return false;
+	try {
+		return Boolean(Promise.prototype.then.call(input, undefined, ignoreRejection));
+	} catch {
+		return false;
+	}
+}
+
 export function fromPromise<T>(input: Promise<T>): Observable<T> {
 	input.catch(ignoreRejection);
+	return promiseObservable(input);
+}
+
+function promiseObservable<T>(input: Promise<T>): Observable<T> {
 	return new Observable<T>(subs => {
 		input.then(
 			result => {
@@ -673,7 +687,7 @@ export function fromIterable<T>(input: Iterable<T>): Observable<T> {
  */
 export function from<T>(input: ObservableInput<T> | ArrayLike<T>): Observable<T> {
 	if (input instanceof Observable) return input;
-	if (input instanceof Promise) return fromPromise(input);
+	if (handlePromiseRejection(input)) return promiseObservable(input);
 	if (typeof input === 'string') return fromIterable(input);
 	const source: Iterable<T> | (ArrayLike<T> & Partial<Iterable<T>>) = input;
 	return fromIterable<T>({
@@ -920,7 +934,7 @@ export function debounceTime<T>(time: number, useTimer = timer): Operator<T> {
 }
 
 function discardInput(input: ObservableInput<unknown>): undefined {
-	if (input instanceof Promise) input.catch(ignoreRejection);
+	handlePromiseRejection(input);
 }
 
 /**

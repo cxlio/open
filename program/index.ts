@@ -612,9 +612,14 @@ export function sh(cmd: string, options: SpawnOptions = {}) {
 		proc.stdout?.setEncoding('utf8').on('data', append);
 		proc.stderr?.setEncoding('utf8').on('data', append);
 		proc.on('error', reject);
-		proc.on('close', code => {
-			if (code !== 0) reject(new Error(output));
-			else resolve(output);
+		proc.on('close', (code, signal) => {
+			if (code === 0) return resolve(output);
+			const message =
+				output ||
+				(signal
+					? `Command terminated by signal ${signal}`
+					: `Command failed with exit code ${code}`);
+			reject(new Error(message));
 		});
 	});
 }

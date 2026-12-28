@@ -22,7 +22,8 @@ import {
 
 function captureOutput(
 	write: (stdout: PassThrough, stderr: PassThrough) => void,
-	code = 0,
+	code: number | null = 0,
+	signal: NodeJS.Signals | null = null,
 ) {
 	class Child extends EventEmitter {
 		stdout = new PassThrough();
@@ -43,7 +44,7 @@ function captureOutput(
 	stdout.end();
 	stderr.end();
 	return Promise.all([finished(stdout), finished(stderr)]).then(() => {
-		child.emit('close', code);
+		child.emit('close', code, signal);
 		return result;
 	});
 }
@@ -578,6 +579,7 @@ export default spec('program', s => {
 			(error: Error) => error.message,
 		);
 		a.equal(message, '😀');
+		await rejects(sh("printf ' ' >&2; exit 1"), { message: ' ' });
 	});
 
 	s.test('sh decodes interleaved pipes independently', async a => {
@@ -595,6 +597,18 @@ export default spec('program', s => {
 			stdout.write(Buffer.from([0xe2, 0x82]));
 		});
 		a.equal(output, '�');
+	});
+
+	s.test('sh reports silent failures and preserves empty success', async a => {
+		a.equal(await sh('exit 0'), '');
+		await rejects(sh('exit 23'), {
+			name: 'Error',
+			message: 'Command failed with exit code 23',
+		});
+		await rejects(captureOutput(() => undefined, null, 'SIGTERM'), {
+			name: 'Error',
+			message: 'Command terminated by signal SIGTERM',
+		});
 	});
 
 	s.test('sh rejects spawn errors', async a => {

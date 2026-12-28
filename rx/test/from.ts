@@ -1,5 +1,5 @@
 import { expectLog } from './util.js';
-import { first, from, fromAsync, fromIterable, fromPromise, type Observable, of, Signal, Subject, switchMap, take, timer } from '../index.js';
+import { first, from, fromAsync, fromIterable, fromPromise, type Observable, type Observer, type Subscribable, of, Signal, Subject, switchMap, take, timer } from '../index.js';
 import { spec } from '@cxl/spec';
 
 declare const process: {
@@ -7,6 +7,140 @@ declare const process: {
 };
 
 export default spec('from', s => {
+	s.test('subscribes lazily and releases each synchronous subscription', a => {
+		const events: string[] = [];
+		let starts = 0;
+		const source: Subscribable<number> = {
+			subscribe(observer: Observer<number>) {
+				const id = ++starts;
+				events.push('start' + id);
+				observer.next?.(42);
+				observer.complete?.();
+				return { unsubscribe: () => events.push('stop' + id) };
+			},
+		};
+		const inferred = from(source);
+		const stream: Observable<number> = inferred;
+		a.equal(starts, 0);
+		for (let i = 0; i < 2; i++)
+			stream.subscribe({
+				next: value => events.push(String(value)),
+				complete: () => events.push('complete'),
+			});
+		a.equal(events.join(','), 'start1,42,complete,stop1,start2,42,complete,stop2');
+	});
+
+	s.test('forwards a subscribable error and releases the handle', a => {
+		const failure = new Error('failed');
+		let stops = 0;
+		const errors: unknown[] = [];
+		from({
+			subscribe(observer: Observer<number>) {
+				observer.error?.(failure);
+				return { unsubscribe: () => stops++ };
+			},
+		}).subscribe({
+			error: error => errors.push(error),
+			complete: () => a.ok(false),
+		});
+		a.equal(errors.length, 1);
+		a.equal(errors[0], failure);
+		a.equal(stops, 1);
+	});
+
+	s.test('cancels a subscribable once and ignores later values', a => {
+		let sink: Observer<number> | undefined;
+		let stops = 0;
+		const values: number[] = [];
+		const subscription = from<number>({
+			subscribe(observer: Observer<number>) {
+				sink = observer;
+				return { unsubscribe: () => stops++ };
+			},
+		}).subscribe(value => values.push(value));
+		sink?.next?.(1);
+		subscription.unsubscribe();
+		subscription.unsubscribe();
+		sink?.next?.(2);
+		a.equal(values.join(','), '1');
+		a.equal(stops, 1);
+	});
+
+	s.test('reads a virtual subscribe method once and preserves its receiver', a => {
+		let reads = 0;
+		const source = new Proxy({
+			subscribe(observer: Observer<number>) {
+				a.equal(this, source);
+				observer.next?.(6);
+				observer.complete?.();
+				return { unsubscribe: () => undefined };
+			},
+		}, {
+			has: () => false,
+			get(target, key): unknown {
+				if (key === 'subscribe') reads++;
+				return Reflect.get(target, key);
+			},
+		});
+		const stream = from<number>(source);
+		a.equal(reads, 0);
+		expectLog(a, stream, '(6|)');
+		a.equal(reads, 1);
+	});
+
+	s.test('reads a virtual iterator directly from a proxy', a => {
+		const input = new Proxy({ length: 0 }, {
+			get(target, key): unknown {
+				return key === Symbol.iterator ? () => [5].values() : Reflect.get(target, key);
+			},
+		});
+		expectLog(a, from<number>(input), '(5|)');
+	});
+
+	s.test('checks usable interfaces lazily on each subscription', a => {
+		let reads = 0;
+		const source = {
+			length: undefined,
+			get [Symbol.iterator]() {
+				return reads++ ? () => [7].values() : undefined;
+			},
+			subscribe(observer: Observer<number>) {
+				observer.next?.(4);
+				observer.complete?.();
+				return { unsubscribe: () => undefined };
+			},
+		};
+		const stream = from<number>(source);
+		a.equal(reads, 0);
+		expectLog(a, stream, '(4|)');
+		expectLog(a, stream, '(7|)');
+		a.equal(reads, 2);
+	});
+
+	s.test('prefers iteration over an external subscribe method', a => {
+		const source = {
+			*[Symbol.iterator]() {
+				yield 1;
+				yield 2;
+			},
+			subscribe() {
+				throw new Error('unexpected subscription');
+			},
+		};
+		expectLog(a, from<number>(source), '(12|)');
+	});
+
+	s.test('prefers array-like values over an external subscribe method', a => {
+		const source = {
+			0: 7,
+			length: 1,
+			subscribe() {
+				throw new Error('unexpected subscription');
+			},
+		};
+		expectLog(a, from<number>(source), '(7|)');
+	});
+
 	const ForeignPromise = process
 		.getBuiltinModule('node:vm')
 		.runInNewContext('Promise') as PromiseConstructor;
@@ -90,6 +224,21 @@ export default spec('from', s => {
 			},
 		});
 	});
+	s.test('uses the initial length for the first array-like value', a => {
+		let reads = 0;
+		const source = from({
+			0: 8,
+			get length() {
+				return ++reads === 1 ? 1 : 0;
+			},
+		});
+		expectLog(a, source, '(8|)');
+		a.equal(reads, 2);
+		reads = 0;
+		expectLog(a, source.pipe(take(1)), '(8|)');
+		a.equal(reads, 1);
+	});
+
 	s.test('reads array-like values afresh on each subscription', a => {
 		let reads = 0;
 		const input: ArrayLike<string> = {
@@ -302,6 +451,7 @@ export default spec('from', s => {
 	s.test('should create an observable from observable', a => {
 		const done = a.async();
 		const source = of(10);
+		a.equal(from(source), source);
 		let count = 0;
 
 		from(source).subscribe({

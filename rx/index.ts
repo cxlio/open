@@ -631,10 +631,11 @@ export function concat(...observables: Observable<unknown>[]) {
  * Creates an Observable that, on subscribe, calls an Observable factory to make an Observable for each new Observer.
  */
 export function defer<T>(fn: () => Subscribable<T>) {
-	return new Observable<T>(subs => {
-		const subscription = fn().subscribe(subs);
-		subs.signal.subscribe(() => subscription.unsubscribe());
-	});
+	return new Observable<T>(subs => registerTeardown(subs, fn().subscribe(subs)));
+}
+
+function registerTeardown<T>(subs: Subscriber<T>, subscription: Subscription) {
+	subs.signal.subscribe(() => subscription.unsubscribe());
 }
 
 const ignoreRejection = () => undefined;
@@ -673,31 +674,45 @@ export function fromAsync<T>(input: () => Promise<T>): Observable<T> {
 }
 
 export function fromIterable<T>(input: Iterable<T>): Observable<T> {
-	return new Observable<T>(subs => {
-		for (const item of input) {
-			subs.next(item);
-			if (subs.closed) return;
-		}
-		subs.complete();
-	});
+	return new Observable<T>(subs => emitIterable(input, subs));
+}
+
+function emitIterable<T>(input: Iterable<T>, subs: Subscriber<T>) {
+	for (const item of input) {
+		subs.next(item);
+		if (subs.closed) return;
+	}
+	subs.complete();
+}
+
+function* indexedValues<T extends ArrayLike<unknown>>(input: T, length: number): Generator<T[number]> {
+	for (let i = 0; i < Math.min(Math.floor(length), Number.MAX_SAFE_INTEGER); i++) {
+		yield input[i];
+		length = input.length;
+	}
 }
 
 /**
  * Creates an Observable from an Array, an array-like object, a Promise, an iterable object, or an Observable-like object.
  */
-export function from<T>(input: ObservableInput<T> | ArrayLike<T>): Observable<T> {
+export function from<T>(input: ObservableInput<T> | ArrayLike<T> | Subscribable<T>): Observable<T> {
 	if (input instanceof Observable) return input;
 	if (handlePromiseRejection(input)) return promiseObservable(input);
 	if (typeof input === 'string') return fromIterable(input);
-	const source: Iterable<T> | (ArrayLike<T> & Partial<Iterable<T>>) = input;
-	return fromIterable<T>({
-		[Symbol.iterator]() {
-			const iterator = source[Symbol.iterator];
-			if (typeof iterator === 'function') return iterator.call(source);
-			if (!('length' in input))
-				throw new TypeError('input is not iterable');
-			return Array.prototype.values.call(input);
-		},
+	const source: Partial<Iterable<T> & Subscribable<T> & { length: number }> = input;
+	return new Observable<T>(subs => {
+		const iterator = source[Symbol.iterator];
+		if (typeof iterator === 'function')
+			return emitIterable({ [Symbol.iterator]: () => iterator.call(input) }, subs);
+		if ('length' in input) {
+			const length = input.length;
+			if (typeof length === 'number')
+				return emitIterable(indexedValues(input, length), subs);
+		}
+		const subscribe = source.subscribe;
+		if (typeof subscribe === 'function')
+			return registerTeardown(subs, subscribe.call(input, subs));
+		throw new TypeError('input is not iterable');
 	});
 }
 

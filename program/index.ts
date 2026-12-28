@@ -443,21 +443,23 @@ export async function input({
 
 	let value = '';
 	return await new Promise<string>(resolve => {
-		const onData = (ch: string) => {
-			if (ch === '\r' || ch === '\n') {
-				stdin.off('data', onData);
-				stdin.setRawMode(false);
-				stdin.pause();
-				process.stdout.write('\n');
-				resolve(value);
-			} else if (ch === '\u0003') {
-				// Ctrl+C
-				process.exit(130);
-			} else if (ch === '\u007f') {
-				// Backspace
-				value = value.slice(0, -1);
-			} else {
-				value += ch;
+		const onData = (chunk: string) => {
+			for (const ch of chunk) {
+				if (ch === '\r' || ch === '\n') {
+					stdin.off('data', onData);
+					stdin.setRawMode(false);
+					stdin.pause();
+					process.stdout.write('\n');
+					resolve(value);
+					return;
+				}
+				if (ch === '\u0003') {
+					process.exit(130);
+				} else if (ch === '\u007f') {
+					value = value.slice(0, -1);
+				} else {
+					value += ch;
+				}
 			}
 		};
 		stdin.on('data', onData);

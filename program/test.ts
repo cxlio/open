@@ -46,7 +46,61 @@ function captureOutput(
 	});
 }
 
+function maskedInput(chunks: string[]) {
+	const url = new URL('./index.js', import.meta.url).href;
+	const script = `
+		import { PassThrough } from 'node:stream';
+		import { input } from ${JSON.stringify(url)};
+		const stdin = Object.assign(new PassThrough(), {
+			isTTY: true,
+			setRawMode(enabled) { this.isRaw = enabled; },
+		});
+		Object.defineProperty(process, 'stdin', { value: stdin });
+		const result = input({ prompt: 'Password: ', mask: true });
+		for (const chunk of ${JSON.stringify(chunks)}) stdin.write(chunk);
+		console.log(JSON.stringify({
+			value: await result,
+			raw: stdin.isRaw,
+			paused: stdin.isPaused(),
+			listeners: stdin.listenerCount('data'),
+		}));
+	`;
+	return childProcess.spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+		encoding: 'utf8',
+		timeout: 5000,
+	});
+}
+
 export default spec('program', s => {
+	for (const chunks of [
+		['example\r'],
+		['example\n'],
+		['example\r\nextra'],
+		['exam', 'ple\r'],
+		['examx\u007fple\r'],
+		['examx', '\u007f', 'ple', '\r'],
+		['\n'],
+	]) {
+		s.test(`masked input submits ${JSON.stringify(chunks)}`, a => {
+			const { status, stdout, stderr } = maskedInput(chunks);
+			a.equal(stderr, '');
+			a.equal(status, 0);
+			const expected = {
+				value: chunks[0] === '\n' ? '' : 'example',
+				raw: false,
+				paused: true,
+				listeners: 0,
+			};
+			a.equal(stdout, `Password: \n${JSON.stringify(expected)}\n`);
+		});
+	}
+
+	s.test('masked input cancels on pasted Ctrl+C before Enter', a => {
+		const { status, stdout } = maskedInput(['exam\u0003ple\r']);
+		a.equal(status, 130);
+		a.equal(stdout, 'Password: ');
+	});
+
 	s.test('readJson accepts one leading BOM and preserves string values', async a => {
 		const dir = await mkdtemp('read-json-');
 		const file = dir + '/config.json';

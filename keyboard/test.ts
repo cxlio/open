@@ -479,6 +479,38 @@ export default spec('keyboard', s => {
 			});
 		}
 
+		it.should('try translated suffixes in order and reset after a match', a => {
+			const element = a.element('div');
+			const calls: string[] = [];
+			let current: KeyboardEvent;
+			let expected: string[] = [];
+			a.afterAll(handleKeyboard({
+				element,
+				delay: Infinity,
+				layout: { translate: ({ key }) => key === 'a' ? 'two words' : key },
+				onKey(candidate, sequence, event) {
+					calls.push(candidate);
+					a.equalValues(sequence, expected);
+					a.equal(event, current);
+					return candidate === 'b c';
+				},
+			}));
+
+			for (const key of 'abcd') {
+				current = new KeyboardEvent('keydown', { key, cancelable: true });
+				expected.push(key === 'a' ? 'two words' : key);
+				element.dispatchEvent(current);
+				a.equal(current.defaultPrevented, key === 'c');
+				if (key === 'c') expected = [];
+			}
+			a.equalValues(calls, [
+				'two words',
+				'two words b', 'b',
+				'two words b c', 'b c',
+				'd',
+			]);
+		});
+
 		it.should('pass the current event to every sequence suffix attempt', a => {
 			const element = a.element('div');
 			const first = new KeyboardEvent('keydown', { key: 'a' });

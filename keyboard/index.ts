@@ -271,16 +271,18 @@ export function handleKeyboard({
 		else sequence = [k];
 
 		const seq = sequence.slice(0);
+		const joined = seq.join(' ');
+		let offset = 0;
 
-		do {
-			if (onKey(seq.join(' '), sequence, ev) !== false) {
+		for (const token of seq) {
+			if (onKey(joined.slice(offset), sequence, ev) !== false) {
 				ev.stopPropagation();
 				ev.preventDefault();
 				sequence = [];
 				break;
 			}
-			seq.shift();
-		} while (seq.length);
+			offset += token.length + 1;
+		}
 
 		lastT = t;
 	}

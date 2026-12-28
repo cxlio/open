@@ -1447,7 +1447,20 @@ export function shareLatest<T>(): Operator<T, T> {
 			subject.subscribe(subs);
 			if (!ready) {
 				ready = true;
-				source.subscribe(subject);
+				source.subscribe({
+					signal: subject.signal,
+					next(value) {
+						try {
+							subject.next(value);
+						} catch (error) {
+							setTimeout(() => {
+								throw error;
+							});
+						}
+					},
+					error: error => subject.error(error),
+					complete: () => subject.complete(),
+				});
 			}
 		});
 	};

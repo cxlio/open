@@ -80,6 +80,61 @@ export default spec('concat', it => {
 		a.ok((sub as Subscriber<number>).closed);
 	});
 
+	for (const mode of ['sync', 'pending', 'cancel', 'throw']) {
+		it.should(`handle synchronous cleanup failure after a deferred source: ${mode}`, a => {
+			const failure = new Error('cleanup');
+			const first = new Subject<number>();
+			const values: number[] = [];
+			let cleanups = 0;
+			let subscriptions = 0;
+			let errors = 0;
+			let completions = 0;
+			let finish!: () => void;
+			const middle = new Observable<number>(subscriber => {
+				subscriber.signal.subscribe(() => {
+					cleanups++;
+					if (mode === 'cancel') sub.unsubscribe();
+					throw failure;
+				});
+				subscriber.next(2);
+				subscriber.complete();
+			});
+			const tail = new Observable<number>(subscriber => {
+				subscriptions++;
+				subscriber.next(3);
+				if (mode === 'pending') finish = subscriber.complete;
+				else subscriber.complete();
+			});
+			const sub = concat(first, middle, tail).subscribe({
+				next: value => values.push(value),
+				error: () => errors++,
+				complete() {
+					completions++;
+					if (mode === 'throw') throw new Error('completion');
+				},
+			});
+
+			first.next(1);
+			let caught: unknown;
+			try {
+				first.complete();
+			} catch (error) {
+				caught = error;
+			}
+			a.equal(caught, failure);
+			a.equal(cleanups, 1);
+			a.equal(subscriptions, mode === 'cancel' ? 0 : 1);
+			if (mode === 'pending') {
+				a.equal(completions, 0);
+				finish();
+			}
+			a.equalValues(values, mode === 'cancel' ? [1, 2] : [1, 2, 3]);
+			a.equal(errors, 0);
+			a.equal(completions, mode === 'cancel' ? 0 : 1);
+			a.ok((sub as Subscriber<number>).closed);
+		});
+	}
+
 	it.should('skip the tail when cleanup cancels the subscription', a => {
 		let finish!: () => void;
 		let subscriptions = 0;

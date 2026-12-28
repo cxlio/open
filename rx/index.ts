@@ -610,25 +610,41 @@ export function concat(...observables: Observable<unknown>[]) {
 			try {
 				innerSignal?.next();
 			} finally {
-				if (!advancing) advance();
+				if (!advancing) advance(true);
 			}
 		}
 
-		function advance() {
+		function advance(resumed = false) {
+			let failure: { error: unknown } | undefined;
 			advancing = true;
-			while (!subscriber.closed) {
-				const next = observables[index++];
-				if (!next) return subscriber.complete();
+			try {
+				while (!subscriber.closed) {
+					const next = observables[index++];
+					if (!next) {
+						subscriber.complete();
+						break;
+					}
 
-				next.subscribe({
-					next: subscriber.next,
-					error: subscriber.error,
-					complete: onComplete,
-					signal: (innerSignal = new Signal()),
-				});
-				if (!innerSignal.closed) break;
+					innerSignal = new Signal();
+					try {
+						next.subscribe({
+							next: subscriber.next,
+							error: subscriber.error,
+							complete: onComplete,
+							signal: innerSignal,
+						});
+					} catch (error) {
+						if (!resumed || !innerSignal.closed) throw error;
+						failure ??= { error };
+					}
+					if (!innerSignal.closed) break;
+				}
+			} catch (error) {
+				failure ??= { error };
+			} finally {
+				advancing = false;
 			}
-			advancing = false;
+			if (failure) throw failure.error;
 		}
 
 		subscriber.signal.subscribe(() => innerSignal?.next());

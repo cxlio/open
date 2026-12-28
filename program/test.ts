@@ -1,8 +1,9 @@
 import { rejects } from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
+import { resolve } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { finished } from 'node:stream/promises';
 import { mock } from 'node:test';
@@ -10,6 +11,7 @@ import { spec } from '@cxl/spec';
 import {
 	formatHelp,
 	getErrorCode,
+	mkdirp,
 	parseArgv,
 	parseArgvHelp,
 	parseJson,
@@ -99,6 +101,41 @@ export default spec('program', s => {
 		const { status, stdout } = maskedInput(['exam\u0003ple\r']);
 		a.equal(status, 130);
 		a.equal(stdout, 'Password: ');
+	});
+
+	s.test('mkdirp rejects file targets and parents and allows retry', async a => {
+		const dir = await mkdtemp('mkdirp-');
+		const file = dir + '/file';
+		const nested = file + '/child';
+		try {
+			await writeFile(file, 'original');
+			await rejects(mkdirp(file), { code: 'EEXIST' });
+			await rejects(mkdirp(nested), { code: /^(ENOTDIR|EEXIST|ENOENT)$/ });
+			a.equal(await readFile(file, 'utf8'), 'original');
+
+			await rm(file);
+			a.equal(await mkdirp(nested), undefined);
+			a.equal((await stat(nested)).isDirectory(), true);
+			a.equal(await mkdirp(nested), undefined);
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	s.test('mkdirp supports concurrent creation of a nested directory', async a => {
+		const dir = await mkdtemp('mkdirp-');
+		const nested = resolve(dir, 'parent', 'child');
+		try {
+			const results = await Promise.allSettled(
+				Array.from({ length: 20 }, () => mkdirp(nested)),
+			);
+			for (const result of results) {
+				a.equalValues(result, { status: 'fulfilled', value: undefined });
+			}
+			a.equal((await stat(nested)).isDirectory(), true);
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
 	});
 
 	s.test('readJson accepts one leading BOM and preserves string values', async a => {

@@ -1,5 +1,5 @@
-import { readFile, stat, mkdir } from 'fs/promises';
-import { join, resolve } from 'path';
+import { readFile, mkdir } from 'fs/promises';
+import { join } from 'path';
 import { spawn, type SpawnOptions } from 'child_process';
 import * as readline from 'node:readline/promises';
 import { inspect } from 'util';
@@ -532,9 +532,7 @@ export function parseArgvHelp<T extends Record<string, Parameter>>(
  * Creates a directory recursively
  */
 export async function mkdirp(dir: string) {
-	await stat(dir).catch(() =>
-		mkdirp(resolve(dir, '..')).then(() => mkdir(dir)),
-	);
+	await mkdir(dir, { recursive: true });
 }
 
 /**

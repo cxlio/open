@@ -80,6 +80,41 @@ export default spec('concat', it => {
 		a.ok((sub as Subscriber<number>).closed);
 	});
 
+	it.should('preserve the first cleanup failure across resumed advancement', a => {
+		const failure = new Error('first');
+		const events: string[] = [];
+		let finish!: () => void;
+		const first = new Observable<number>(subscriber => {
+			finish = subscriber.complete;
+			subscriber.signal.subscribe(() => {
+				events.push('first');
+				throw failure;
+			});
+		});
+		const middle = new Observable<number>(subscriber => {
+			subscriber.signal.subscribe(() => {
+				events.push('middle');
+				throw new Error('middle');
+			});
+			subscriber.complete();
+		});
+		const sub = concat(first, middle, of(3)).subscribe({
+			next: value => events.push(String(value)),
+			error: () => events.push('error'),
+			complete: () => events.push('done'),
+		});
+
+		let caught: unknown;
+		try {
+			finish();
+		} catch (error) {
+			caught = error;
+		}
+		a.equal(caught, failure);
+		a.equalValues(events, ['first', 'middle', '3', 'done']);
+		a.ok((sub as Subscriber<number>).closed);
+	});
+
 	for (const mode of ['sync', 'pending', 'cancel', 'throw']) {
 		it.should(`handle synchronous cleanup failure after a deferred source: ${mode}`, a => {
 			const failure = new Error('cleanup');

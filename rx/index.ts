@@ -607,15 +607,16 @@ export function concat(...observables: Observable<unknown>[]) {
 		let advancing = false;
 
 		function onComplete() {
+			if (advancing) return innerSignal?.next();
 			try {
 				innerSignal?.next();
-			} finally {
-				if (!advancing) advance(true);
+			} catch (error) {
+				return advance(true, { error });
 			}
+			advance(true);
 		}
 
-		function advance(resumed = false) {
-			let failure: { error: unknown } | undefined;
+		function advance(resumed = false, failure?: { error: unknown }) {
 			advancing = true;
 			try {
 				while (!subscriber.closed) {

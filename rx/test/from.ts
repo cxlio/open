@@ -1,5 +1,5 @@
 import { expectLog } from './util.js';
-import { first, from, fromAsync, fromIterable, fromPromise, type Observable, type Observer, type Subscribable, of, Signal, Subject, switchMap, take, timer } from '../index.js';
+import { concatMap, exhaustMap, first, mergeMap, from, fromAsync, fromIterable, fromPromise, type Observable, type Observer, type Subscribable, of, Signal, Subject, switchMap, take, timer } from '../index.js';
 import { spec } from '@cxl/spec';
 
 declare const process: {
@@ -145,46 +145,66 @@ export default spec('from', s => {
 		.getBuiltinModule('node:vm')
 		.runInNewContext('Promise') as PromiseConstructor;
 
-	for (const name of ['from', 'switchMap']) {
-		s.test(`${name} handles promises from another realm`, async a => {
-			const reason = new Error('foreign');
-			for (const reject of [false, true]) {
-				const input = reject
-					? ForeignPromise.reject<number>(reason)
-					: ForeignPromise.resolve(42);
-				const events: unknown[] = [];
-				const stream = name === 'from'
-					? from(input)
-					: of(1).pipe(switchMap(() => input));
-				stream.subscribe({
-					next: value => events.push('next', value),
-					error: error => events.push('error', error),
-					complete: () => events.push('complete'),
-				});
-				await timer(0);
-				a.equal(events.length, reject ? 2 : 3);
-				a.equal(events[0], reject ? 'error' : 'next');
-				a.ok(events[1] === (reject ? reason : 42));
-				if (!reject) a.equal(events[2], 'complete');
-			}
+	function proxyPromise(value: number | Error) {
+		return new Proxy(value instanceof Error ? Promise.reject<number>(value) : Promise.resolve(value), {
+			get(target, key): unknown {
+				if (key === 'then' || key === 'catch' || key === 'finally')
+					return target[key].bind(target);
+				return Reflect.get(target, key);
+			},
 		});
 	}
 
-	s.test('handles a discarded foreign rejection after cancellation', async a => {
-		const source = new Subject<number>();
-		const events: unknown[] = [];
-		const sub = source.pipe(switchMap(() => {
-			sub.unsubscribe();
-			return ForeignPromise.reject(new Error('discarded'));
-		})).subscribe({
-			next: value => events.push(value),
-			error: error => events.push(error),
-			complete: () => events.push('complete'),
-		});
-		source.next(1);
-		await timer(0);
-		a.equal(events.length, 0);
-	});
+	function foreignPromise(value: number | Error) {
+		return value instanceof Error ? ForeignPromise.reject<number>(value) : ForeignPromise.resolve(value);
+	}
+
+	for (const [kind, promise] of [
+		['foreign promises', foreignPromise],
+		['same-realm Promise proxies', proxyPromise],
+	] as const) {
+		for (const name of ['from', 'switchMap']) {
+			s.test(`${name} handles ${kind}`, async a => {
+				const reason = new Error(kind);
+				for (const reject of [false, true]) {
+					const input = promise(reject ? reason : 42);
+					const events: unknown[] = [];
+					const stream = name === 'from'
+						? from(input)
+						: of(1).pipe(switchMap(() => input));
+					if (name === 'from') await timer(0);
+					stream.subscribe({
+						next: value => events.push('next', value),
+						error: error => events.push('error', error),
+						complete: () => events.push('complete'),
+					});
+					await timer(0);
+					a.equal(events.length, reject ? 2 : 3);
+					a.equal(events[0], reject ? 'error' : 'next');
+					a.ok(events[1] === (reject ? reason : 42));
+					if (!reject) a.equal(events[2], 'complete');
+				}
+			});
+		}
+
+		for (const project of [switchMap, mergeMap, concatMap, exhaustMap]) {
+			s.test(`${project.name} discards rejected ${kind} after cancellation`, async a => {
+				const source = new Subject<number>();
+				const events: unknown[] = [];
+				const sub = source.pipe(project(() => {
+					sub.unsubscribe();
+					return promise(new Error('discarded'));
+				})).subscribe({
+					next: value => events.push(value),
+					error: error => events.push(error),
+					complete: () => events.push('complete'),
+				});
+				source.next(1);
+				await timer(0);
+				a.equal(events.length, 0);
+			});
+		}
+	}
 
 	s.test('keeps Promise-tagged iterables lazy when converted or discarded', a => {
 		const calls: string[] = [];

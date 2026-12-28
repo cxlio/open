@@ -392,6 +392,33 @@ export default spec('keyboard', s => {
 			}
 		});
 
+		it.should('normalize mapped keypad bases in sequence candidates and entries', a => {
+			const element = a.element('div');
+			const layout = { shiftMap: { '+': 'A', '*': 'MiX' } };
+			const candidates: string[] = [];
+			let entries: string[] = [];
+			a.afterAll(handleKeyboard({
+				element,
+				layout,
+				delay: Infinity,
+				onKey(value, sequence) {
+					candidates.push(value);
+					entries = sequence.slice();
+					return false;
+				},
+			}));
+			element.dispatchEvent(new KeyboardEvent('keydown', {
+				key: '+', code: 'NumpadAdd',
+			}));
+			element.dispatchEvent(new KeyboardEvent('keydown', {
+				key: '*', code: 'NumpadMultiply', ctrlKey: true, shiftKey: true,
+			}));
+			const add = normalize('+', layout);
+			const multiply = normalize('ctrl+*', layout);
+			a.equalValues(entries, [add, multiply]);
+			a.equalValues(candidates, [add, add + ' ' + multiply, multiply]);
+		});
+
 		for (const [key, keypad, main] of [
 			['+', 'NumpadAdd', 'Equal'],
 			['*', 'NumpadMultiply', 'Digit8'],

@@ -221,7 +221,14 @@ function keyboardEventToString(
 	if (ev.shiftKey || keypadBase) result = result ? result + '+shift' : 'shift';
 	if (ev.metaKey) result = result ? result + '+' + modName : modName;
 
-	const base = keypadBase || ch;
+	const base = keypadBase
+		? defaultTranslate({
+				...newKey(),
+				key: keypadBase,
+				code: shortcutCodes.get(keypadBase) ?? '',
+				shiftKey: true,
+			})
+		: ch;
 	return result ? result + '+' + base : base;
 }
 

@@ -15,7 +15,8 @@ export interface Options {
 	gitignore?: boolean;
 }
 
-function prepareGlob(glob: string, gitignore: boolean | undefined) {
+function prepareGlob(glob: string, gitignore: boolean | undefined, index: number) {
+	if (gitignore && index === 0 && glob.startsWith('\uFEFF')) glob = glob.slice(1);
 	if (gitignore && glob.endsWith('\r')) glob = glob.slice(0, -1);
 	let bangs = 0;
 	if (!glob.startsWith('!(')) {
@@ -85,8 +86,8 @@ function fixedWidthRange(start: string, end: string) {
  * handling edge cases such as unclosed groups, escaped characters, and match modifiers.
  * This low-level utility is used internally by the `globToRegex` function for pattern matching.
  */
-function globToRegexString(pattern: string, options: Options = {}): string {
-	const { glob, negate, matchesNothing } = prepareGlob(pattern, options.gitignore);
+function globToRegexString(pattern: string, options: Options = {}, index = 0): string {
+	const { glob, negate, matchesNothing } = prepareGlob(pattern, options.gitignore, index);
 	if (matchesNothing) return '(?!)';
 	if (!glob) return '[\\s\\S]*';
 
@@ -780,7 +781,7 @@ export function globToRegex(
 	const reStr =
 		typeof glob === 'string'
 			? globToRegexString(glob, options)
-			: `(?:${glob.map(g => globToRegexString(g, options)).join('|')})`;
+			: `(?:${glob.map((g, i) => globToRegexString(g, options, i)).join('|')})`;
 
 	try {
 		return new RegExp(reStr);

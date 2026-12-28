@@ -960,6 +960,32 @@ export default spec('glob', s => {
 		}
 	});
 
+	s.test('gitignore consumes one BOM only at the start of the first rule', a => {
+		const options = { gitignore: true };
+		const rule = '\uFEFFtest';
+		for (const rules of [rule, (rule + '\n').split('\n'), (rule + '\r\n').split('\n')]) {
+			isMatch(a, 'rx/test/a.ts', rules, options);
+			isNotMatch(a, 'rx/test-old/a.ts', rules, options);
+		}
+		for (const prefix of ['', '\uFEFF']) {
+			isNotMatch(a, prefix + '#note', prefix + '#note', options);
+			isNotMatch(a, prefix, prefix, options);
+			isMatch(a, 'test/a', prefix + '/test', options);
+			isNotMatch(a, 'rx/test/a', prefix + '/test', options);
+			isNotMatch(a, 'test', prefix + '!test', options);
+			isMatch(a, 'other', prefix + '!test', options);
+		}
+		for (const rules of ['\uFEFF' + rule, ['', rule]]) {
+			isMatch(a, rule, rules, options);
+			isNotMatch(a, 'test', rules, options);
+		}
+		isMatch(a, 'te\uFEFFst', 'te\uFEFFst', options);
+		for (const mode of [undefined, { matchBase: true }]) {
+			isMatch(a, rule, rule, mode);
+			isNotMatch(a, 'test', rule, mode);
+		}
+	});
+
 	s.test('gitignore removes one terminal CR before interpreting rules', a => {
 		const options = { gitignore: true };
 		for (const end of ['', '\r']) {

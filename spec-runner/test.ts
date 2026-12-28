@@ -29,6 +29,7 @@ import { createServer } from 'http';
 import { tmpdir } from 'os';
 import { basename, join, resolve } from 'path';
 import { rejects } from 'node:assert/strict';
+import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 function registerCrashingService(manager: ProxyManager, args: string[]) {
@@ -1239,6 +1240,50 @@ export default spec('font stall', async s => {
 			);
 		} finally {
 			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	s.test('symlinked Node suite coverage', async a => {
+		const root = await mkdtemp(join(tmpdir(), 'cxl-linked-'));
+		const dir = join(root, 'suite');
+		const link = join(root, 'link');
+
+		async function collect(path: string, flags: string[] = []) {
+			const reportPath = path + '.json';
+			const { code, stderr } = await runFailingCli([
+				join(path, 'test.mjs'), '--node', '--reportPath', reportPath,
+				'--documentPath', path + '.html',
+			], flags);
+			a.ok(code === undefined, stderr);
+			const report: Report = JSON.parse(await readFile(reportPath, 'utf8'));
+			a.ok(report.success);
+			a.ok(report.summary.testTotal > 0);
+			a.equalValues(report.coverage?.map(file => file.url), ['lib.mjs']);
+			const totals = report.summary.coverage;
+			a.ok(totals && totals.functionTotal > 0 && totals.functionCovered > 0 && totals.functionCoveragePct < 100);
+			a.ok(totals && totals.blockCovered > 0 && totals.blockTotal > 0);
+			return report.summary;
+		}
+
+		try {
+			await mkdir(dir);
+			await symlink(dir, link, 'junction');
+			await writeFile(join(root, 'outside.mjs'), 'export const outside = true;');
+			await writeFile(join(dir, 'lib.mjs'),
+				'export function used() { return 1; } export function unused() { return 2; }');
+			await writeFile(join(dir, 'test.mjs'), `import { spec } from ${JSON.stringify(import.meta.resolve('@cxl/spec'))};
+import { used } from './lib.mjs';
+import ${JSON.stringify(pathToFileURL(join(root, 'outside.mjs')).href)};
+export default spec('linked', s => s.test('used', t => t.equal(used(), 1)));`);
+			const direct = await collect(dir);
+			a.equalValues(await collect(link), direct);
+
+			const nested = join(dir, 'node_modules', 'self');
+			await mkdir(join(dir, 'node_modules'));
+			await symlink(dir, nested, 'junction');
+			a.equalValues(await collect(nested, ['--preserve-symlinks']), direct);
+		} finally {
+			await rm(root, { recursive: true, force: true });
 		}
 	});
 

@@ -1,3 +1,4 @@
+import { realpath } from 'fs/promises';
 import { resolve, dirname, isAbsolute, relative, sep } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import * as inspector from 'inspector';
@@ -40,11 +41,19 @@ function post(session: inspector.Session, msg: string, params = {}) {
 	});
 }
 
+function suiteRelativePath(root: string, path: string) {
+	const rel = relative(root, path);
+	if (!rel || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel))
+		return undefined;
+	return rel;
+}
+
 async function recordCoverage(
 	session: inspector.Session,
 	cb: () => Promise<JsonResult>,
 	rootPath: string,
 ) {
+	const physicalRoot = await realpath(rootPath).catch(() => rootPath);
 	await post(session, 'Profiler.enable');
 	await post(session, 'Profiler.startPreciseCoverage', { detailed: true });
 	const result = await cb();
@@ -62,9 +71,9 @@ async function recordCoverage(
 			} catch {
 				return [];
 			}
-			const rel = relative(rootPath, path);
-			if (!rel || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel))
-				return [];
+			const rel = suiteRelativePath(rootPath, path) ??
+				(physicalRoot !== rootPath && suiteRelativePath(physicalRoot, path));
+			if (!rel) return [];
 			n.url = rel;
 			const group = files.get(rel);
 			if (group) {

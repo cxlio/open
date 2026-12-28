@@ -313,6 +313,22 @@ function takesValue(param: Parameter) {
 	return param.type === 'string' || param.type === 'number';
 }
 
+function lastShortIndex(
+	parameters: Record<string, Parameter>,
+	token: string,
+	equals: number,
+) {
+	if (equals === -1) return token.length - 1;
+	if (equals <= 2) return 1;
+
+	const last = equals - 1;
+	for (let i = 1; i <= last; i++) {
+		const member = lookupParameter(parameters, token.charAt(i));
+		if (!member || takesValue(member[1]) !== (i === last)) return 1;
+	}
+	return last;
+}
+
 function argvOptionValue(
 	parameters: Record<string, Parameter>,
 	param: Parameter,
@@ -371,7 +387,7 @@ export function parseArgvTokens(
 
 		if (token.startsWith('-') && token.length > 1) {
 			const equals = token.indexOf('=');
-			const last = equals === -1 ? token.length - 1 : 1;
+			const last = lastShortIndex(parameters, token, equals);
 			let flagsOnly = true;
 			for (let j = 1; j < last; j++) {
 				const member = findParameter(parameters, token.charAt(j));

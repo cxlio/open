@@ -334,6 +334,32 @@ export default spec('program', s => {
 			}
 		});
 
+		a.test('binds inline values to the trailing grouped option', a => {
+			const params = { ...options, ...numeric };
+			const rest = ['file', '--', '-vg=literal'];
+			for (const option of ['g=foo', 'g=', 'g=a=b', 'o=-12']) {
+				const grouped = parseArgv(params, ['-v' + option, ...rest]);
+				const separate = parseArgv(params, ['-v', '-' + option, ...rest]);
+				a.equalValues(grouped, separate);
+				a.equalValues(grouped.$, ['file', '-vg=literal']);
+			}
+		});
+
+		a.test('applies repetition rules to grouped inline values', a => {
+			const argv = ['-g=first', '-nvg=second'];
+			const result = parseArgv(
+				{ ...options, grep: { ...options.grep, many: true } },
+				argv,
+			);
+			a.equalValues(result.grep ?? [], ['first', 'second']);
+			a.throws(() => parseArgv(options, argv));
+		});
+
+		a.test('preserves other inline short forms', a => {
+			for (const token of ['-vn=x', '-vxg=x', '-vgg=x'])
+				a.equalValues(parseArgv(options, [token]), parseArgv(options, ['-v=x']));
+		});
+
 		a.test('leaves values positional after a non-boolean prefix', a => {
 			const params = { ...options, ...numeric };
 			const result = parseArgv(params, ['-ovg', 'first']);

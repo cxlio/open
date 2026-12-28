@@ -1091,7 +1091,8 @@ export function concatMap<T, T2>(project: (val: T) => ObservableInput<T2>) {
 	return operator<T, T2>(subscriber => {
 		let innerSignal: Signal | undefined;
 		let innerSubscription: Subscription | undefined;
-		const queue: T[] = [];
+		let queue: (T | undefined)[] = [];
+		let head = 0;
 		let completed = false;
 		let active = false;
 		let draining = false;
@@ -1129,15 +1130,19 @@ export function concatMap<T, T2>(project: (val: T) => ObservableInput<T2>) {
 			});
 		};
 
+		function dequeue(): T;
+		function dequeue() {
+			const value = queue[head];
+			queue[head++] = undefined;
+			return value;
+		}
+
 		const drain = (fromNext = false) => {
 			if (draining) return;
 			draining = true;
-			let processed = 0;
 			try {
-				for (const val of queue) {
-					if (!idle()) break;
-					processed++;
-					const subscription = run(val);
+				while (head < queue.length && idle()) {
+					const subscription = run(dequeue());
 					if (active) innerSubscription = subscription;
 				}
 				if (completed && idle()) subscriber.complete();
@@ -1145,8 +1150,13 @@ export function concatMap<T, T2>(project: (val: T) => ObservableInput<T2>) {
 				if (fromNext && !subscriber.closed) throw error;
 				drainFailure ??= { error };
 			} finally {
-				if (processed === queue.length) queue.length = 0;
-				else if (processed) queue.splice(0, processed);
+				if (head === queue.length) {
+					queue.length = 0;
+					head = 0;
+				} else if (head >= 64 && head * 2 >= queue.length) {
+					queue = queue.slice(head);
+					head = 0;
+				}
 				draining = false;
 			}
 			if (!fromNext || subscriber.closed) reportFailure();

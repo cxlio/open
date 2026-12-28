@@ -156,6 +156,74 @@ export default spec('concatMap', it => {
 			a.equal(finalized, 1);
 		});
 
+	it.should('drain reentrant undefined values before completing', a => {
+		const source = subject<number | undefined>();
+		const values: (number | undefined)[] = [];
+		let completed = 0;
+		source.concatMap(value => {
+			if (value === 1) {
+				source.next(undefined);
+				source.next(2);
+				source.complete();
+			}
+			return of(value);
+		}).subscribe({
+			next: value => values.push(value),
+			complete: () => completed++,
+		});
+
+		source.next(1);
+		a.equal(values.length, 3);
+		a.equal(values[0], 1);
+		a.equal(values[1], undefined);
+		a.equal(values[2], 2);
+		a.equal(completed, 1);
+	});
+
+	for (const cancel of [false, true])
+		it.should(`serialize individually released inners (cancel: ${cancel})`, a => {
+			const input = Array.from({ length: 10000 }, (_, i) => i);
+			const values: number[] = [];
+			let finish!: () => void;
+			let projected = 0;
+			let cleaned = 0;
+			let completed = 0;
+			let serialized = true;
+			const sub = from(input)
+				.concatMap(i => {
+					if (projected !== cleaned) serialized = false;
+					projected++;
+					return observable<number>(subscriber => {
+						finish = subscriber.complete;
+						subscriber.signal.subscribe(() => cleaned++);
+						subscriber.next(i);
+					});
+				})
+				.subscribe({
+					next: value => values.push(value),
+					complete: () => completed++,
+				});
+
+			const releases = cancel ? input.length / 2 : input.length;
+			for (let i = 0; i < releases; i++) {
+				if (projected !== i + 1 || completed) serialized = false;
+				finish();
+			}
+			if (cancel) {
+				a.equal(cleaned, releases);
+				sub.unsubscribe();
+				finish();
+			}
+
+			const expected = cancel ? releases + 1 : releases;
+			a.ok(serialized);
+			a.equal(projected, expected);
+			a.equal(cleaned, expected);
+			a.equal(values.length, expected);
+			a.ok(values.every((value, i) => value === i));
+			a.equal(completed, cancel ? 0 : 1);
+		});
+
 	it.should('drain 10000 queued values synchronously in order', a => {
 		const gate = subject<number>();
 		const values: number[] = [];

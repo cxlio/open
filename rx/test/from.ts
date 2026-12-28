@@ -30,6 +30,32 @@ export default spec('from', s => {
 		a.equal(events.join(','), 'start1,42,complete,stop1,start2,42,complete,stop2');
 	});
 
+	const callables: (((value: number) => number) & Partial<Subscribable<number>>)[] = [
+		() => 0, value => value,
+	];
+	for (const fn of callables) {
+		s.test(`subscribes to a callable of arity ${fn.length} instead of indexing it`, a => {
+			const events: string[] = [];
+			const source = Object.assign(fn, {
+				subscribe(observer: Observer<number>) {
+					a.ok(this === source);
+					events.push('start');
+					observer.next?.(42);
+					observer.complete?.();
+					return { unsubscribe: () => events.push('stop') };
+				},
+			});
+			const stream = from<number>(source);
+			a.equal(events.length, 0);
+			for (let i = 0; i < 2; i++)
+				stream.subscribe({
+					next: value => events.push(String(value)),
+					complete: () => events.push('complete'),
+				});
+			a.equal(events.join(','), 'start,42,complete,stop,start,42,complete,stop');
+		});
+	}
+
 	s.test('forwards a subscribable error and releases the handle', a => {
 		const failure = new Error('failed');
 		let stops = 0;

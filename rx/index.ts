@@ -716,12 +716,14 @@ export function from<T>(input: ObservableInput<T> | ArrayLike<T> | Subscribable<
 		const iterator = source[Symbol.iterator];
 		if (typeof iterator === 'function')
 			return emitIterable({ [Symbol.iterator]: () => iterator.call(input) }, subs);
-		if ('length' in input) {
+		const callable = typeof input === 'function';
+		const method = callable ? source.subscribe : undefined;
+		if (typeof method !== 'function' && 'length' in input) {
 			const length = input.length;
 			if (typeof length === 'number')
 				return emitIterable(indexedValues(input, length), subs);
 		}
-		const subscribe = source.subscribe;
+		const subscribe = callable ? method : source.subscribe;
 		if (typeof subscribe === 'function')
 			return registerTeardown(subs, subscribe.call(input, subs));
 		throw new TypeError('input is not iterable');

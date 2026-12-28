@@ -1489,7 +1489,20 @@ export function shareReplay<T>(bufferSize?: number): Operator<T, T> {
 				connected = true;
 				if (subject.signal.closed) subject.signal = new Signal();
 				try {
-					source.subscribe(subject);
+					source.subscribe({
+						signal: subject.signal,
+						next(value) {
+							try {
+								subject.next(value);
+							} catch (error) {
+								setTimeout(() => {
+									throw error;
+								});
+							}
+						},
+						error: error => subject.error(error),
+						complete: () => subject.complete(),
+					});
 				} catch (error) {
 					if (!replayFailure) throw error;
 				}

@@ -4,6 +4,7 @@ import {
 	observable,
 	shareReplay,
 	take,
+	type Subscriber,
 	type Subscription,
 } from '../index.js';
 
@@ -20,6 +21,65 @@ export default spec('shareReplay', it => {
 		a.equalValues(values, [9, 10, 11, 12, 13]);
 		source.complete();
 	});
+
+	for (const terminal of ['complete', 'error']) {
+		it.should('isolate a throwing live listener before ' + terminal, a => {
+			const timers = globalThis as typeof globalThis & {
+				setTimeout: (fn: () => void) => number;
+			};
+			const reports: (() => void)[] = [];
+			a.mock(timers, 'setTimeout', fn => reports.push(fn));
+			let starts = 0;
+			let stops = 0;
+			let source!: Subscriber<number>;
+			const shared = observable<number>(subscriber => {
+				starts++;
+				source = subscriber;
+				subscriber.signal.subscribe(() => stops++);
+			}).pipe(shareReplay(1));
+
+			const failure = new Error('listener');
+			let calls = 0;
+			shared.subscribe(() => {
+				calls++;
+				throw failure;
+			});
+			function observe() {
+				const events: unknown[] = [];
+				shared.subscribe({
+					next: value => events.push(value),
+					error: error => events.push(error),
+					complete: () => events.push('complete'),
+				});
+				return events;
+			}
+
+			const live = observe();
+			source.next(1);
+			const end = terminal === 'error' ? new Error('source') : 'complete';
+			if (end === 'complete') {
+				source.next(2);
+				source.complete();
+			} else source.error(end);
+			const late = observe();
+
+			a.equal(calls, 1);
+			a.equal(starts, 1);
+			a.equal(stops, 1);
+			a.equal(live.pop(), end);
+			a.equal(late.pop(), end);
+			a.equalValues(live, end === 'complete' ? [1, 2] : [1]);
+			a.equalValues(late, end === 'complete' ? [2] : [1]);
+			a.equal(reports.length, 1);
+			let reported: unknown;
+			try {
+				reports[0]?.();
+			} catch (error) {
+				reported = error;
+			}
+			a.equal(reported, failure);
+		});
+	}
 
 	for (const warm of [true, false]) {
 		const cache = warm ? 'warm' : 'cold';

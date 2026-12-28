@@ -566,14 +566,11 @@ export function sh(cmd: string, options: SpawnOptions = {}) {
 			...options,
 		});
 		let output = '';
-		proc.stdout?.on(
-			'data',
-			(data: Buffer) => (output += data.toString() || ''),
-		);
-		proc.stderr?.on(
-			'data',
-			(data: Buffer) => (output += data.toString() || ''),
-		);
+		const append = (text: string) => {
+			output += text;
+		};
+		proc.stdout?.setEncoding('utf8').on('data', append);
+		proc.stderr?.setEncoding('utf8').on('data', append);
 		proc.on('error', reject);
 		proc.on('close', code => {
 			if (code !== 0) reject(new Error(output));

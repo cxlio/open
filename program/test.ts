@@ -1,3 +1,9 @@
+import childProcess from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { syncBuiltinESMExports } from 'node:module';
+import { PassThrough } from 'node:stream';
+import { finished } from 'node:stream/promises';
+import { mock } from 'node:test';
 import { spec } from '@cxl/spec';
 import {
 	formatHelp,
@@ -7,6 +13,34 @@ import {
 	parseParameters,
 	sh,
 } from './index.js';
+
+function captureOutput(
+	write: (stdout: PassThrough, stderr: PassThrough) => void,
+	code = 0,
+) {
+	class Child extends EventEmitter {
+		stdout = new PassThrough();
+		stderr = new PassThrough();
+	}
+	const child = new Child();
+	const { stdout, stderr } = child;
+	const spawn = mock.method(childProcess, 'spawn', () => child);
+	let result: Promise<string>;
+	try {
+		syncBuiltinESMExports();
+		result = sh('test');
+	} finally {
+		spawn.mock.restore();
+		syncBuiltinESMExports();
+	}
+	write(stdout, stderr);
+	stdout.end();
+	stderr.end();
+	return Promise.all([finished(stdout), finished(stderr)]).then(() => {
+		child.emit('close', code);
+		return result;
+	});
+}
 
 export default spec('program', s => {
 	s.test('parseParameters', a => {
@@ -288,6 +322,42 @@ export default spec('program', s => {
 				a.equalValues(output, []);
 			}
 		});
+	});
+
+	s.test('sh decodes split stdout characters', async a => {
+		const output = await captureOutput(stdout => {
+			stdout.write(Buffer.from([0xe2]));
+			stdout.write(Buffer.from([0x82, 0xac]));
+		});
+		a.equal(output, '€');
+	});
+
+	s.test('sh preserves split stderr characters on failure', async a => {
+		const message = await captureOutput((_, stderr) => {
+			stderr.write(Buffer.from([0xf0, 0x9f]));
+			stderr.write(Buffer.from([0x98, 0x80]));
+		}, 1).then(
+			() => undefined,
+			(error: Error) => error.message,
+		);
+		a.equal(message, '😀');
+	});
+
+	s.test('sh decodes interleaved pipes independently', async a => {
+		const output = await captureOutput((stdout, stderr) => {
+			stdout.write(Buffer.from([0xe2]));
+			stderr.write(Buffer.from([0xc3]));
+			stderr.write(Buffer.from([0xa9]));
+			stdout.write(Buffer.from([0x82, 0xac]));
+		});
+		a.equal(output, 'é€');
+	});
+
+	s.test('sh flushes incomplete UTF-8 at EOF', async a => {
+		const output = await captureOutput(stdout => {
+			stdout.write(Buffer.from([0xe2, 0x82]));
+		});
+		a.equal(output, '�');
 	});
 
 	s.test('sh rejects spawn errors', async a => {

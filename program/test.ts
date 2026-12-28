@@ -76,14 +76,17 @@ function maskedInput(chunks: string[]) {
 }
 
 export default spec('program', s => {
-	for (const [data, expected, tty] of [
-		['Alice', { value: 'Alice' }],
-		['Alice', { value: 'Alice' }, true],
-		['', { error: 'End of input' }],
-		['\n', { value: '' }],
-		['Alice\n', { value: 'Alice' }],
+	for (const [data, answers, tty] of [
+		['Alice', ['Alice']],
+		['Alice', ['Alice'], true],
+		['', [null]],
+		['\n', ['']],
+		['Alice\n', ['Alice']],
+		['Alice\nBob\n', ['Alice']],
+		['Alice\nBob\n', ['Alice', 'Bob']],
+		['Alice\r\n\r\nBob', ['Alice', '', 'Bob', null]],
 	] as const) {
-		s.test(`input reads piped ${JSON.stringify(data)}${tty ? ' to TTY' : ''}`, async a => {
+		s.test(`input reads piped ${JSON.stringify(data)} (${answers.length})${tty ? ' to TTY' : ''}`, async a => {
 			const url = new URL('./index.js', import.meta.url).href;
 			const script = `
 				import assert from 'node:assert/strict';
@@ -93,12 +96,14 @@ export default spec('program', s => {
 					event => process.stdin.listeners(event)
 				);
 				const before = listeners();
-				const result = await input({ prompt: 'Name: ' }).then(
-					value => ({ value }),
-					error => ({ error: error.message })
-				);
-				assert.deepEqual(listeners(), before);
-				console.log(JSON.stringify(result));
+				for (let i = 0; i < ${answers.length}; i++) {
+					const result = await input({ prompt: 'Name: ' }).then(
+						value => ({ value }),
+						error => ({ error: error.message })
+					);
+					assert.deepEqual(listeners(), before);
+					console.log(JSON.stringify(result));
+				}
 			`;
 			const run = promisify(childProcess.execFile)(
 				process.execPath,
@@ -109,9 +114,41 @@ export default spec('program', s => {
 			else run.child.stdin?.end(data);
 			const { stdout, stderr } = await run;
 			a.equal(stderr, '');
-			a.equal(stdout, `Name: ${JSON.stringify(expected)}\n`);
+			const expected = answers.map(value => {
+				const result = value === null ? { error: 'End of input' } : { value };
+				return `Name: ${JSON.stringify(result)}\n`;
+			});
+			a.equal(stdout, expected.join(''));
 		});
 	}
+
+	s.test('piped input preserves split CRLF and UTF-8 across prompts', async a => {
+		const url = new URL('./index.js', import.meta.url).href;
+		const script = `
+			import { PassThrough } from 'node:stream';
+			import { input } from ${JSON.stringify(url)};
+			const stdin = new PassThrough();
+			Object.defineProperty(process, 'stdin', { value: stdin });
+			const ask = () => input({ prompt: 'Name: ' });
+			const first = ask();
+			stdin.write('Alice\\r');
+			console.log(await first);
+			const second = ask();
+			const bytes = Buffer.from('\\nBob\\n😀');
+			stdin.write(bytes.subarray(0, -2));
+			console.log(await second);
+			const third = ask();
+			stdin.end(bytes.subarray(-2));
+			console.log(await third);
+		`;
+		const { stdout, stderr } = await promisify(childProcess.execFile)(
+			process.execPath,
+			['--input-type=module', '-e', script],
+			{ timeout: 3000 },
+		);
+		a.equal(stderr, '');
+		a.equal(stdout, 'Name: Alice\nName: Bob\nName: 😀\n');
+	});
 
 	for (const chunks of [
 		['example\r'],

@@ -1,6 +1,7 @@
 import { readFile, mkdir } from 'fs/promises';
 import { join } from 'path';
 import { spawn, type SpawnOptions } from 'child_process';
+import { StringDecoder } from 'node:string_decoder';
 import * as readline from 'node:readline';
 import { inspect } from 'util';
 
@@ -445,6 +446,77 @@ interface OperationResult<T> {
 	result: T;
 }
 
+const pipedInputs = new WeakMap<
+	NodeJS.ReadStream,
+	{ decoder: StringDecoder; rest: string; afterCR: boolean }
+>();
+
+async function pipedInput(stdin: NodeJS.ReadStream) {
+	const state = pipedInputs.get(stdin) ?? {
+		decoder: new StringDecoder(),
+		rest: '',
+		afterCR: false,
+	};
+	pipedInputs.set(stdin, state);
+	const { promise, resolve, reject } = Promise.withResolvers<string>();
+	let line = '';
+	let answered = false;
+
+	function onError(error: Error) {
+		pipedInputs.delete(stdin);
+		reject(error);
+	}
+
+	function onEnd() {
+		if (answered) return;
+		pipedInputs.delete(stdin);
+		const answer = line + state.decoder.end();
+		if (answer) resolve(answer);
+		else reject(new Error('End of input'));
+	}
+
+	function onData(chunk: Buffer | string) {
+		let text = typeof chunk === 'string' ? chunk : state.decoder.write(chunk);
+		if (answered) {
+			state.rest += text;
+			return true;
+		}
+		if (!text) return false;
+		if (state.afterCR && text.startsWith('\n')) text = text.slice(1);
+		state.afterCR = false;
+		const end = text.search(/[\r\n]/);
+		if (end < 0) {
+			line += text;
+			return false;
+		}
+		state.afterCR = text[end] === '\r';
+		state.rest = text.slice(end + 1);
+		answered = true;
+		resolve(line + text.slice(0, end));
+		return true;
+	}
+
+	const rest = state.rest;
+	state.rest = '';
+	if (onData(rest)) return promise;
+	try {
+		if (stdin.errored) onError(stdin.errored);
+		else if (stdin.readableEnded) onEnd();
+		else {
+			stdin.once('error', onError);
+			stdin.once('end', onEnd);
+			stdin.on('data', onData);
+			stdin.resume();
+		}
+		return await promise;
+	} finally {
+		stdin.pause();
+		stdin.off('data', onData);
+		stdin.off('end', onEnd);
+		stdin.off('error', onError);
+	}
+}
+
 export async function input({
 	prompt,
 	mask,
@@ -455,8 +527,9 @@ export async function input({
 	process.stdout.write(prompt);
 
 	if (!mask) {
+		if (!process.stdin.isTTY) return pipedInput(process.stdin);
 		const rl = readline.createInterface({
-			terminal: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+			terminal: Boolean(process.stdout.isTTY),
 			prompt: '',
 			input: process.stdin,
 			output: process.stdout,

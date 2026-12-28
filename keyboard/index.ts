@@ -150,6 +150,12 @@ export const enUsKeyboardLayout = {
 	 * which allows handling other miscellaneous keys gracefully.
 	 */
 	translate({ code, key }: Key) {
+		if (
+			(code === 'Numpad8' && key === 'ArrowUp') ||
+			(code === 'Numpad2' && key === 'ArrowDown') ||
+			(code === 'Numpad4' && key === 'ArrowLeft') ||
+			(code === 'Numpad6' && key === 'ArrowRight')
+		) code = key;
 		const translated = TranslateKey[code];
 		if (translated) return translated;
 		if (code.startsWith('Key')) return code.slice(3).toLowerCase();

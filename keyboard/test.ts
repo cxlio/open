@@ -286,6 +286,76 @@ export default spec('keyboard', s => {
 	});
 
 	s.test('handleKeyboard', it => {
+		for (const [digit, key] of [
+			['8', 'ArrowUp'],
+			['2', 'ArrowDown'],
+			['4', 'ArrowLeft'],
+			['6', 'ArrowRight'],
+		] as const) {
+			const keypad = 'Numpad' + digit;
+			it.should(`match ${keypad} to ${key} only during navigation`, a => {
+				const element = a.element('div');
+				let expected = '';
+				let live = '';
+				let entry = '';
+				a.afterAll(handleKeyboard({
+					element,
+					onKey(value, sequence) {
+						live = value;
+						entry = sequence.join(' ');
+						return value === expected;
+					},
+				}));
+
+				function check(init: KeyboardEventInit, shortcut: string) {
+					expected = normalize(shortcut);
+					const event = new KeyboardEvent('keydown', { ...init, cancelable: true });
+					element.dispatchEvent(event);
+					a.equal(live, expected);
+					a.equal(entry, expected);
+					a.equal(event.defaultPrevented, true);
+				}
+
+				for (const ctrlKey of [false, true])
+					for (const code of [key, keypad])
+						check({ code, key, ctrlKey }, ctrlKey ? 'Ctrl+' + key : key);
+				check({ code: keypad, key: digit }, digit);
+			});
+
+			it.should(`preserve custom translation of ${keypad} navigation`, a => {
+				const element = a.element('div');
+				let live = '';
+				a.afterAll(handleKeyboard({
+					element,
+					layout: { translate: ev => ev.code + ':' + ev.key },
+					onKey(value) {
+						live = value;
+						return false;
+					},
+				}));
+				const event = new KeyboardEvent('keydown', { code: keypad, key, cancelable: true });
+				element.dispatchEvent(event);
+				a.equal(live, keypad + ':' + key);
+				a.equal(event.defaultPrevented, false);
+			});
+		}
+
+		it.should('keep the raw arrow fallback for missing or mismatched codes', a => {
+			const element = a.element('div');
+			let live = '';
+			a.afterAll(handleKeyboard({
+				element,
+				onKey(value) {
+					live = value;
+					return true;
+				},
+			}));
+			for (const code of ['', 'Numpad2']) {
+				element.dispatchEvent(new KeyboardEvent('keydown', { code, key: 'ArrowUp' }));
+				a.equal(live, 'arrowup');
+			}
+		});
+
 		for (const [key, keypad, main] of [
 			['+', 'NumpadAdd', 'Equal'],
 			['*', 'NumpadMultiply', 'Digit8'],

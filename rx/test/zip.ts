@@ -49,6 +49,21 @@ export default spec('zip', it => {
 		a.equal(events.at(-1), '1,3,8');
 	});
 
+	it.should('pair buffered undefined values before completing', a => {
+		const values: (number | undefined)[] = [];
+		let completed = 0;
+		zip(from([undefined, 1, undefined]), of(1, 2, 3, 4)).subscribe({
+			next: ([value]) => values.push(value),
+			complete: () => completed++,
+		});
+
+		a.equal(values.length, 3);
+		a.equal(values[0], undefined);
+		a.equal(values[1], 1);
+		a.equal(values[2], undefined);
+		a.equal(completed, 1);
+	});
+
 	it.should('complete on an empty input while others are missing', a => {
 		expectLog(a, zip(cold('-----'), cold('--|'), cold('----a')), '--|');
 	});

@@ -1097,12 +1097,41 @@ export function mergeMap<T, T2>(project: (val: T) => ObservableInput<T2>) {
 		});
 }
 
+class Fifo<T> {
+	private values: (T | undefined)[] = [];
+	private head = 0;
+
+	get empty() {
+		return this.head === this.values.length;
+	}
+
+	push(value: T) {
+		this.values.push(value);
+	}
+
+	dequeue(): T;
+	dequeue() {
+		const value = this.values[this.head];
+		this.values[this.head++] = undefined;
+		return value;
+	}
+
+	compact() {
+		if (this.empty) {
+			this.values.length = 0;
+			this.head = 0;
+		} else if (this.head >= 64 && this.head * 2 >= this.values.length) {
+			this.values = this.values.slice(this.head);
+			this.head = 0;
+		}
+	}
+}
+
 export function concatMap<T, T2>(project: (val: T) => ObservableInput<T2>) {
 	return operator<T, T2>(subscriber => {
 		let innerSignal: Signal | undefined;
 		let innerSubscription: Subscription | undefined;
-		let queue: (T | undefined)[] = [];
-		let head = 0;
+		const queue = new Fifo<T>();
 		let completed = false;
 		let active = false;
 		let draining = false;
@@ -1140,19 +1169,12 @@ export function concatMap<T, T2>(project: (val: T) => ObservableInput<T2>) {
 			});
 		};
 
-		function dequeue(): T;
-		function dequeue() {
-			const value = queue[head];
-			queue[head++] = undefined;
-			return value;
-		}
-
 		const drain = (fromNext = false) => {
 			if (draining) return;
 			draining = true;
 			try {
-				while (head < queue.length && idle()) {
-					const subscription = run(dequeue());
+				while (!queue.empty && idle()) {
+					const subscription = run(queue.dequeue());
 					if (active) innerSubscription = subscription;
 				}
 				if (completed && idle()) subscriber.complete();
@@ -1160,13 +1182,7 @@ export function concatMap<T, T2>(project: (val: T) => ObservableInput<T2>) {
 				if (fromNext && !subscriber.closed) throw error;
 				drainFailure ??= { error };
 			} finally {
-				if (head === queue.length) {
-					queue.length = 0;
-					head = 0;
-				} else if (head >= 64 && head * 2 >= queue.length) {
-					queue = queue.slice(head);
-					head = 0;
-				}
+				queue.compact();
 				draining = false;
 			}
 			if (!fromNext || subscriber.closed) reportFailure();
@@ -1562,32 +1578,19 @@ export function zip(...observables: Observable<unknown>[]) {
 		: new Observable<unknown>(subs => {
 				const buffer = observables.map(source => ({
 					source,
-					values: new Array<unknown>(),
-					head: 0,
+					queue: new Fifo<unknown>(),
 					completed: false,
 				}));
 				let ready = 0;
 				let exhausted = false;
 
 				function dequeue(bucket: (typeof buffer)[number]) {
-					const { values, head } = bucket;
-					if (head + 1 === values.length) {
+					const { queue } = bucket;
+					const value = queue.dequeue();
+					queue.compact();
+					if (queue.empty) {
 						ready--;
 						if (bucket.completed) exhausted = true;
-						bucket.head = 0;
-						const last = values.pop();
-						values.length = 0;
-						return last;
-					}
-					const value = values[head];
-					values[head] = undefined;
-					bucket.head++;
-					if (
-						bucket.head >= 64 &&
-						bucket.head * 2 >= values.length
-					) {
-						bucket.values = values.slice(bucket.head);
-						bucket.head = 0;
 					}
 					return value;
 				}
@@ -1602,14 +1605,14 @@ export function zip(...observables: Observable<unknown>[]) {
 					bucket.source.subscribe({
 						next(val) {
 							if (exhausted) return subs.complete();
-							if (!bucket.values.length) ready++;
-							bucket.values.push(val);
+							if (bucket.queue.empty) ready++;
+							bucket.queue.push(val);
 							if (ready === buffer.length) emit();
 						},
 						error: subs.error,
 						complete() {
 							bucket.completed = true;
-							if (exhausted || !bucket.values.length)
+							if (exhausted || bucket.queue.empty)
 								subs.complete();
 						},
 						signal: subs.signal,

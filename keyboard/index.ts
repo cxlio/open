@@ -87,7 +87,7 @@ const MODIFIER = 'shift|ctrl|control|alt|option|meta|command|cmd|mod';
 const MODIFIER_SUFFIX = String.raw`\+\s*(?:${MODIFIER})`;
 const TRAILING_MODIFIER = String.raw`\s+(?=${MODIFIER_SUFFIX}(?:\s*${MODIFIER_SUFFIX})*(?!\s*\+)(?=\s|$))`;
 const PARSE_KEY = new RegExp(
-	String.raw`(?:(${MODIFIER})\s*|([^\s+]+)(?:${TRAILING_MODIFIER})?|(\+))(\+)?`,
+	String.raw`(?:(${MODIFIER})\s*|(?:([^\s+]+)|(\+))(?:${TRAILING_MODIFIER})?)(\+)?`,
 	'g',
 );
 

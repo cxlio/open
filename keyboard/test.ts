@@ -146,6 +146,23 @@ export default spec('keyboard', s => {
 		}
 	});
 
+	s.should('join trailing modifiers on literal plus keys only', a => {
+		for (const [input, compact, count] of [
+			['+ + Ctrl', '++Ctrl', 1],
+			['+ +Ctrl', '++Ctrl', 1],
+			['Ctrl++ + Alt', 'Ctrl+++Alt', 1],
+			['+ + Ctrl Y', '++Ctrl Y', 2],
+			['+ +', 'shift+= shift+=', 2],
+			['+ + ctrl+y', 'shift+= shift+= ctrl+y', 3],
+		] as const) {
+			const events = parseKey(input);
+			a.equal(events.length, count);
+			a.equalValues(events, parseKey(compact));
+			a.equal(normalize(input), normalize(compact));
+		}
+		a.equalValues(parseKey('+ + Ctrl Y').slice(1), parseKey('y'));
+	});
+
 	s.should('join spaced trailing modifiers without consuming later keys', a => {
 		for (const modKey of ['ctrlKey', 'metaKey'] as const) {
 			const layout = { ...enUsKeyboardLayout, modKey };

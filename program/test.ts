@@ -50,23 +50,37 @@ function captureOutput(
 	});
 }
 
-function maskedInput(chunks: string[]) {
+function maskedInput(chunks: string[], interrupt?: 'end' | 'close' | 'error', raw = false) {
 	const url = new URL('./index.js', import.meta.url).href;
 	const script = `
 		import { PassThrough } from 'node:stream';
 		import { input } from ${JSON.stringify(url)};
 		const stdin = Object.assign(new PassThrough(), {
 			isTTY: true,
+			isRaw: ${raw},
 			setRawMode(enabled) { this.isRaw = enabled; },
 		});
 		Object.defineProperty(process, 'stdin', { value: stdin });
 		const result = input({ prompt: 'Password: ', mask: true });
 		for (const chunk of ${JSON.stringify(chunks)}) stdin.write(chunk);
+		const interrupt = ${JSON.stringify(interrupt)};
+		const failure = new Error('Stream failure');
+		const timer = setTimeout(() => process.exit(1), 1000);
+		if (interrupt === 'end') stdin.end();
+		if (interrupt === 'close') stdin.destroy();
+		if (interrupt === 'error') stdin.destroy(failure);
+		const outcome = await result.then(
+			value => ({ value }),
+			error => ({ error: error === failure ? 'original' : error.message }),
+		);
+		clearTimeout(timer);
 		console.log(JSON.stringify({
-			value: await result,
+			...outcome,
 			raw: stdin.isRaw,
 			paused: stdin.isPaused(),
-			listeners: stdin.listenerCount('data'),
+			listeners: ['data', 'end', 'close', 'error'].reduce(
+				(sum, event) => sum + stdin.listenerCount(event), 0,
+			),
 		}));
 	`;
 	return childProcess.spawnSync(process.execPath, ['--input-type=module', '-e', script], {
@@ -172,6 +186,27 @@ export default spec('program', s => {
 				listeners: 0,
 			};
 			a.equal(stdout, `Password: \n${JSON.stringify(expected)}\n`);
+		});
+	}
+
+	for (const [interrupt, partial, raw] of [
+		['end', '', false],
+		['end', 'partial', false],
+		['close', 'partial', false],
+		['error', 'partial', false],
+		['end', 'partial', true],
+	] as const) {
+		s.test(`masked input rejects ${interrupt} after "${partial}" (raw=${raw})`, a => {
+			const { status, stdout, stderr } = maskedInput([partial], interrupt, raw);
+			a.equal(stderr, '');
+			a.equal(status, 0);
+			const expected = {
+				error: interrupt === 'error' ? 'original' : 'End of input',
+				raw,
+				paused: true,
+				listeners: 0,
+			};
+			a.equal(stdout, `Password: ${JSON.stringify(expected)}\n`);
 		});
 	}
 

@@ -553,33 +553,46 @@ export async function input({
 	const stdin = process.stdin;
 	if (!stdin.isTTY) throw new Error('Masked input requires a TTY');
 
-	stdin.setRawMode(true);
-	stdin.resume();
-	stdin.setEncoding('utf8');
-
+	const wasRaw = stdin.isRaw;
+	const { promise, resolve, reject } = Promise.withResolvers<string>();
 	const value: string[] = [];
-	return await new Promise<string>(resolve => {
-		const onData = (chunk: string) => {
-			for (const ch of chunk) {
-				if (ch === '\r' || ch === '\n') {
-					stdin.off('data', onData);
-					stdin.setRawMode(false);
-					stdin.pause();
-					process.stdout.write('\n');
-					resolve(value.join(''));
-					return;
-				}
-				if (ch === '\u0003') {
-					process.exit(130);
-				} else if (ch === '\u007f') {
-					value.pop();
-				} else {
-					value.push(ch);
-				}
+	const onEnd = () => reject(new Error('End of input'));
+	const onData = (chunk: string) => {
+		for (const ch of chunk) {
+			if (ch === '\r' || ch === '\n') {
+				stdin.off('data', onData);
+				resolve(value.join(''));
+				return;
 			}
-		};
-		stdin.on('data', onData);
-	});
+			if (ch === '\u0003') process.exit(130);
+			else if (ch === '\u007f') value.pop();
+			else value.push(ch);
+		}
+	};
+
+	try {
+		if (stdin.errored) throw stdin.errored;
+		if (stdin.readableEnded || stdin.closed) onEnd();
+		else {
+			stdin.setRawMode(true);
+			stdin.setEncoding('utf8');
+			stdin.once('end', onEnd);
+			stdin.once('close', onEnd);
+			stdin.once('error', reject);
+			stdin.on('data', onData);
+			stdin.resume();
+		}
+		const answer = await promise;
+		process.stdout.write('\n');
+		return answer;
+	} finally {
+		stdin.off('data', onData);
+		stdin.off('end', onEnd);
+		stdin.off('close', onEnd);
+		stdin.off('error', reject);
+		stdin.pause();
+		if (stdin.isRaw !== wasRaw) stdin.setRawMode(wasRaw);
+	}
 }
 
 function hrtime(): bigint {

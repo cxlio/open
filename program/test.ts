@@ -81,6 +81,8 @@ export default spec('program', s => {
 		['exam', 'ple\r'],
 		['examx\u007fple\r'],
 		['examx', '\u007f', 'ple', '\r'],
+		['exam😀\u007fple\r'],
+		['exam😀', '\u007f', 'ple', '\r'],
 		['\n'],
 	]) {
 		s.test(`masked input submits ${JSON.stringify(chunks)}`, a => {

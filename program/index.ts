@@ -463,7 +463,7 @@ export async function input({
 	stdin.resume();
 	stdin.setEncoding('utf8');
 
-	let value = '';
+	const value: string[] = [];
 	return await new Promise<string>(resolve => {
 		const onData = (chunk: string) => {
 			for (const ch of chunk) {
@@ -472,15 +472,15 @@ export async function input({
 					stdin.setRawMode(false);
 					stdin.pause();
 					process.stdout.write('\n');
-					resolve(value);
+					resolve(value.join(''));
 					return;
 				}
 				if (ch === '\u0003') {
 					process.exit(130);
 				} else if (ch === '\u007f') {
-					value = value.slice(0, -1);
+					value.pop();
 				} else {
-					value += ch;
+					value.push(ch);
 				}
 			}
 		};

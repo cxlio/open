@@ -632,6 +632,22 @@ export default spec('glob', s => {
 		isNotMatch(a, 'rx/dist/a', 'dist');
 	});
 
+	s.test('gitignore globstar names match whole ancestor components', a => {
+		const options = { gitignore: true };
+		for (const path of ['test', 'rx/test', 'test/a.ts', 'rx/test/unit/a.ts']) {
+			isMatch(a, path, '**/test', options);
+			isNotMatch(a, path, '!**/test', options);
+		}
+		for (const path of ['rx/test.ts', 'rx/test-old/a.ts', 'rx/contest/a.ts']) {
+			isNotMatch(a, path, '**/test', options);
+			isMatch(a, path, '!**/test', options);
+		}
+		isMatch(a, 'packages/ui/node_modules/pkg/index.js', ['**/node_modules'], options);
+		isNotMatch(a, 'rx/a.log/x', '**/*.log', options);
+		isNotMatch(a, 'rx/app/dist/a', '**/app/dist', options);
+		isNotMatch(a, 'rx/test/a.ts', '**/test');
+	});
+
 	s.test('quoted gitignore names match whole ancestor components', a => {
 		const options = { gitignore: true };
 		const drafts = '"[drafts]"';

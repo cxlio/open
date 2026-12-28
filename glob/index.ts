@@ -116,8 +116,9 @@ function compileAlternatives(
 	return `(?:${parts.join('|')})`;
 }
 
-function isBareLiteral(glob: string, hasRange: boolean) {
+function isLiteralName(glob: string, hasRange: boolean) {
 	if (hasRange) return false;
+	if (glob.startsWith('**/')) glob = glob.slice(3);
 	return /^(?:[^/\\*?[(|{"]|\\[^/]|"(?:[^/\\"]|\\[^/])+")*$/.test(glob);
 }
 
@@ -756,8 +757,8 @@ function compilePositive(
 			: '(?:^|/)'
 		: '^';
 
-	const bareLiteral = gitignore && isBareLiteral(glob, hasRange);
-	const suffix = dirOnly || bareLiteral ? '(?:/[\\s\\S]*)?$' : '/?$';
+	const literalName = gitignore && isLiteralName(glob, hasRange);
+	const suffix = dirOnly || literalName ? '(?:/[\\s\\S]*)?$' : '/?$';
 
 	return `${prefix}${groupAlternatives()}${suffix}`;
 }

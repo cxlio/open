@@ -1,5 +1,7 @@
+import { rejects } from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { PassThrough } from 'node:stream';
 import { finished } from 'node:stream/promises';
@@ -10,7 +12,9 @@ import {
 	getErrorCode,
 	parseArgv,
 	parseArgvHelp,
+	parseJson,
 	parseParameters,
+	readJson,
 	sh,
 } from './index.js';
 
@@ -43,6 +47,33 @@ function captureOutput(
 }
 
 export default spec('program', s => {
+	s.test('readJson accepts one leading BOM and preserves string values', async a => {
+		const dir = await mkdtemp('read-json-');
+		const file = dir + '/config.json';
+		const settings = { compilerOptions: { strict: true }, name: 'a\uFEFFb' };
+		const json = JSON.stringify(settings);
+		try {
+			await rejects(readJson(file), { code: 'ENOENT' });
+			a.equal(await readJson(file, false), false);
+			for (const prefix of ['', '\uFEFF']) {
+				await writeFile(file, prefix + json);
+				a.equalValues(await readJson(file), settings);
+				a.equalValues(await readJson<unknown>(file, false), settings);
+			}
+			for (const invalid of ['\uFEFF\uFEFF' + json, ' \uFEFF' + json, '\uFEFF{']) {
+				await writeFile(file, invalid);
+				await rejects(readJson(file), SyntaxError);
+				a.equal(await readJson(file, false), false);
+			}
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	s.test('parseJson rejects a leading BOM', a => {
+		a.throws(() => parseJson('\uFEFF{}'));
+	});
+
 	s.test('parseParameters', a => {
 		const parameters = {
 			help: { short: 'h', type: 'boolean', help: 'help' },

@@ -549,7 +549,8 @@ export async function readJson<T>(
 	defaultValue?: T,
 ): Promise<T> {
 	try {
-		return parseJson<T>(await readFile(fileName, 'utf8'));
+		const source = await readFile(fileName, 'utf8');
+		return parseJson<T>(source.startsWith('\uFEFF') ? source.slice(1) : source);
 	} catch (e) {
 		if (defaultValue !== undefined) return defaultValue;
 		throw e;

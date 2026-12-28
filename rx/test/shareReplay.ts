@@ -1,7 +1,26 @@
 import { spec } from '@cxl/spec';
-import { observable, shareReplay, take, type Subscription } from '../index.js';
+import {
+	Subject,
+	observable,
+	shareReplay,
+	take,
+	type Subscription,
+} from '../index.js';
 
 export default spec('shareReplay', it => {
+	it.should('replay rotated history before live values', a => {
+		const source = new Subject<number>();
+		const shared = source.pipe(shareReplay(3));
+		shared.subscribe();
+		for (let i = 1; i <= 11; i++) source.next(i);
+		const values: number[] = [];
+		shared.subscribe(value => values.push(value));
+		source.next(12);
+		source.next(13);
+		a.equalValues(values, [9, 10, 11, 12, 13]);
+		source.complete();
+	});
+
 	for (const warm of [true, false]) {
 		const cache = warm ? 'warm' : 'cold';
 		it.should(`stop work after take(1) with a ${cache} cache`, a => {

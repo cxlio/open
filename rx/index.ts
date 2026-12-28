@@ -495,6 +495,7 @@ type ReplayCursor<T> = { index: number; pending?: T[] };
  */
 export class ReplaySubject<T, ErrorT = unknown> extends Subject<T, ErrorT> {
 	private buffer: T[] = [];
+	private head = 0;
 	private replays?: ReplayCursor<T>[];
 	private lastError: ErrorT | typeof Undefined = Undefined;
 
@@ -513,11 +514,17 @@ export class ReplaySubject<T, ErrorT = unknown> extends Subject<T, ErrorT> {
 		if (this.bufferSize === 0) return super.next(val);
 		if (this.replays?.length)
 			for (const replay of this.replays) {
-				replay.pending ??= this.buffer.slice(replay.index);
+				if (!replay.pending) {
+					replay.pending = [];
+					for (let i = replay.index; i < this.buffer.length; i++)
+						replay.pending.push(this.#buffered(i));
+				}
 				replay.pending.push(val);
 			}
-		if (this.buffer.length === this.bufferSize) this.buffer.shift();
-		this.buffer.push(val);
+		if (this.buffer.length === this.bufferSize) {
+			this.buffer[this.head] = val;
+			if (++this.head === this.bufferSize) this.head = 0;
+		} else this.buffer.push(val);
 		return super.next(val);
 	}
 
@@ -531,9 +538,8 @@ export class ReplaySubject<T, ErrorT = unknown> extends Subject<T, ErrorT> {
 		const replay: ReplayCursor<T> = { index: 0 };
 		if (bounded) (this.replays ??= []).push(replay);
 		try {
-			for (const value of this.buffer) {
-				replay.index++;
-				subscriber.next(value);
+			while (replay.index < this.buffer.length) {
+				subscriber.next(this.#buffered(replay.index++));
 				if (subscriber.closed) return;
 				if (replay.pending) break;
 			}
@@ -549,6 +555,11 @@ export class ReplaySubject<T, ErrorT = unknown> extends Subject<T, ErrorT> {
 			subscriber.error(storedValue<ErrorT>(this.lastError));
 		else if (this.closed) subscriber.complete();
 		else super.onSubscribe(subscriber);
+	}
+
+	#buffered(index: number): T;
+	#buffered(index: number) {
+		return this.buffer[(this.head + index) % this.buffer.length];
 	}
 }
 

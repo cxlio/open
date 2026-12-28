@@ -924,6 +924,45 @@ export default spec('rx', suite => {
 		}),
 
 		spec('ReplaySubject', a => {
+			a.should('replay rotated history before live values', a => {
+				const subject = new ReplaySubject<number>(3);
+				for (let i = 1; i <= 11; i++) subject.next(i);
+				const values: number[] = [];
+				subject.subscribe(value => values.push(value));
+				subject.next(12);
+				subject.next(13);
+				a.equalValues(values, [9, 10, 11, 12, 13]);
+			});
+
+			for (const terminal of ['complete', 'error']) {
+				a.should(`drain wrapped replay and pending writes before ${terminal}`, a => {
+					const subject = new ReplaySubject<number>(4);
+					for (let i = 1; i <= 13; i++) subject.next(i);
+					const events: unknown[] = [];
+					const failure = new Error('stored');
+					const observer = {
+						next(value: number) {
+							events.push(value);
+							if (value === 10) subject.next(14);
+							if (value === 14) {
+								subject.next(15);
+								if (terminal === 'complete') subject.complete();
+								else subject.error(failure);
+							}
+						},
+						error: (err: unknown) => events.push(err),
+						complete: () => events.push('complete'),
+					};
+					const end = terminal === 'complete' ? terminal : failure;
+					subject.subscribe(observer);
+					a.equalValues(events, [10, 11, 12, 13, 14, 15, end]);
+					events.length = 0;
+					subject.subscribe(observer);
+					a.equalValues(events, [12, 13, 14, 15, end]);
+					a.equal(events.at(-1), end);
+				});
+			}
+
 			for (const size of [undefined, 0]) {
 				a.should(`skip cached errors after cancellation with size ${size ?? 'default'}`, a => {
 					const subject = new ReplaySubject<number>(size);

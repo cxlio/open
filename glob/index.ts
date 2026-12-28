@@ -16,6 +16,7 @@ export interface Options {
 }
 
 function prepareGlob(glob: string, gitignore: boolean | undefined) {
+	if (gitignore && glob.endsWith('\r')) glob = glob.slice(0, -1);
 	let bangs = 0;
 	if (!glob.startsWith('!(')) {
 		while (glob[bangs] === '!') bangs++;

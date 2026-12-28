@@ -943,6 +943,43 @@ export default spec('glob', s => {
 		isMatch(a, '#cache-old/a.js', '!\\#cache', options);
 	});
 
+	s.test('gitignore accepts LF and CRLF rules split on newline', a => {
+		const options = { gitignore: true };
+		const rules = ['node_modules', 'dist', '.eslintcache', 'docs', '', '/.coaxial/', ''];
+		for (const eol of ['\n', '\r\n']) {
+			const lines = rules.join(eol).split('\n');
+			for (const path of [
+				'node_modules/pkg/index.js',
+				'dist/glob/index.js',
+				'.eslintcache',
+				'docs/index.html',
+				'.coaxial/project-manager.thread',
+			]) isMatch(a, path, lines, options);
+			for (const path of ['rx/index.ts', 'dist-old/a', 'nested/.coaxial/a'])
+				isNotMatch(a, path, lines, options);
+		}
+	});
+
+	s.test('gitignore removes one terminal CR before interpreting rules', a => {
+		const options = { gitignore: true };
+		for (const end of ['', '\r']) {
+			isMatch(a, 'dist/a', 'dist/' + end, options);
+			isNotMatch(a, 'dist-old/a', 'dist/' + end, options);
+			isNotMatch(a, 'keep', '!keep' + end, options);
+			isMatch(a, 'other', '!keep' + end, options);
+			isNotMatch(a, '#note' + end, '#note' + end, options);
+			isNotMatch(a, end, end, options);
+			isMatch(a, 'file ', 'file\\ ' + end, options);
+			isNotMatch(a, 'file', 'file\\ ' + end, options);
+		}
+		isMatch(a, 'a\rb', 'a\rb\r', options);
+		isMatch(a, 'a\r', 'a\r\r', options);
+		for (const mode of [undefined, { matchBase: true }]) {
+			isMatch(a, 'a\r', 'a\r', mode);
+			isNotMatch(a, 'a', 'a\r', mode);
+		}
+	});
+
 	s.test('gitignore skips comments even when a backslash follows #', a => {
 		const options = { gitignore: true };
 		for (const comment of ['#\\*.log', '#\\foo[']) {

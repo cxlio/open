@@ -1195,8 +1195,13 @@ export function concatMap<T, T2>(project: (val: T) => ObservableInput<T2>) {
 			draining = true;
 			try {
 				while (!queue.empty && idle()) {
-					const subscription = run(queue.dequeue());
-					if (active) innerSubscription = subscription;
+					try {
+						const subscription = run(queue.dequeue());
+						if (active) innerSubscription = subscription;
+					} catch (error) {
+						if (fromNext || active) throw error;
+						drainFailure ??= { error };
+					}
 				}
 				if (completed && idle()) subscriber.complete();
 			} catch (error) {

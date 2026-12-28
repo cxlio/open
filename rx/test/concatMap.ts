@@ -1,4 +1,4 @@
-import { from, observable, of, subject, type Subscription } from '../index.js';
+import { from, observable, of, subject, type Observer, type Subscription } from '../index.js';
 import { cold, expectLog } from './util.js';
 import { spec } from '@cxl/spec';
 
@@ -55,6 +55,67 @@ export default spec('concatMap', it => {
 		a.equal(cleaned.join(), '1,2');
 		a.ok(caught === first);
 	});
+
+	for (const mode of ['synchronous', 'pending', 'cancelled'])
+		it.should(`resume after a late external teardown throws: ${mode}`, a => {
+			const failure = new Error('external cleanup failed');
+			const first = subject<number>();
+			const third = subject<number>();
+			const pending = mode !== 'synchronous';
+			const cancelled = mode === 'cancelled';
+			const projected: number[] = [];
+			const values: number[] = [];
+			const errors: unknown[] = [];
+			let cleanups = 0;
+			let completed = 0;
+			const second = from<number>({
+				subscribe(observer: Observer<number>) {
+					observer.next?.(2);
+					observer.complete?.();
+					return {
+						unsubscribe() {
+							cleanups++;
+							throw failure;
+						},
+					};
+				},
+			});
+			const source = pending ? of(1, 2, 3, 4) : of(1, 2, 3);
+			const sub: Subscription & { closed?: boolean } = source
+				.concatMap(i => {
+					projected.push(i);
+					if (i === 1) return first;
+					if (i === 2) return second;
+					return i === 3 && pending ? third : of(i);
+				})
+				.subscribe({
+					next: value => values.push(value),
+					error: error => errors.push(error),
+					complete: () => completed++,
+				});
+
+			let caught: unknown;
+			try {
+				first.complete();
+			} catch (error) {
+				caught = error;
+			}
+			a.ok(caught === failure);
+			a.equal(projected.join(), '1,2,3');
+			if (pending) {
+				a.equal(completed, 0);
+				a.ok(!sub.closed);
+				if (cancelled) sub.unsubscribe();
+				third.next(3);
+				third.complete();
+			}
+			a.equal(cleanups, 1);
+			a.equal(projected.join(), pending && !cancelled ? '1,2,3,4' : '1,2,3');
+			a.equal(values.join(), cancelled ? '2' : pending ? '2,3,4' : '2,3');
+			a.equal(errors.length, 0);
+			a.equal(completed, cancelled ? 0 : 1);
+			a.ok(sub.closed);
+		});
 
 	for (const mode of [
 		'synchronous',

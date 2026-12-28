@@ -146,6 +146,18 @@ export default spec('keyboard', s => {
 		}
 	});
 
+	s.should('parse long shortcuts and subsequent mixed-case input', (a: TestApi) => {
+		const count = 8000;
+		const input = 'CTRL+X '.repeat(count).trim();
+		const events = parseKey(input);
+		a.equal(events.length, count);
+		a.assert(events.every(event => event.ctrlKey && event.key === 'x'));
+		a.equal(normalize(input), 'ctrl+x '.repeat(count).trim());
+
+		a.equalValues(parseKey('ShIfT+Y'), parseKey('shift+y'));
+		a.equal(normalize('ShIfT+Y'), 'shift+y');
+	});
+
 	s.test('parseKey', it => {
 		it.should(
 			'correctly parse simple keys without modifiers',

@@ -340,11 +340,12 @@ function _parseKey(
 	key: string,
 	{ modKey, shiftMap }: InternalKeyboardLayout,
 ): Key[] {
+	const input = key.toLowerCase();
 	const sequence: Key[] = [];
 	let match: RegExpExecArray | null;
 	let event = newKey();
 
-	while ((match = PARSE_KEY.exec(key.toLowerCase()))) {
+	while ((match = PARSE_KEY.exec(input))) {
 		const ch = match[1] ?? match[2] ?? '';
 		if (ch === 'shift') event.shiftKey = true;
 		else if (ch === 'ctrl' || ch === 'control') event.ctrlKey = true;

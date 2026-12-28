@@ -309,6 +309,10 @@ export function parseParameters(
 	return result;
 }
 
+function takesValue(param: Parameter) {
+	return param.type === 'string' || param.type === 'number';
+}
+
 function argvOptionValue(
 	parameters: Record<string, Parameter>,
 	param: Parameter,
@@ -365,20 +369,22 @@ export function parseArgvTokens(
 			continue;
 		}
 
-		if (token.startsWith('-') && token.length > 2 && !token.includes('=')) {
-			token
-				.slice(1)
-				.split('')
-				.forEach(p => setParam(result, findParameter(parameters, p), '', 'group'));
-			continue;
-		}
-
 		if (token.startsWith('-') && token.length > 1) {
 			const equals = token.indexOf('=');
-			const short = token[1];
-			if (!short) throw new Error('Invalid parameter');
+			const last = equals === -1 ? token.length - 1 : 1;
+			let flagsOnly = true;
+			for (let j = 1; j < last; j++) {
+				const member = findParameter(parameters, token.charAt(j));
+				setParam(result, member, '', 'group');
+				if (takesValue(member[1])) flagsOnly = false;
+			}
 
-			const param = findParameter(parameters, short);
+			const param = findParameter(parameters, token.charAt(last));
+			if (last > 1 && (!flagsOnly || !takesValue(param[1]))) {
+				setParam(result, param, '', 'group');
+				continue;
+			}
+
 			const value = argvOptionValue(
 				parameters,
 				param[1],

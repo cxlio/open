@@ -318,6 +318,35 @@ export default spec('program', s => {
 			a.equalValues(result.$, []);
 		});
 
+		a.test('consumes a trailing grouped option like a separate option', a => {
+			const params = { ...options, ...numeric };
+			for (const [short, value] of [
+				['o', '42'],
+				['o', '-12'],
+				['g', 'a b'],
+				['g', ''],
+			] as const) {
+				const rest = [value, 'first', 'second'];
+				const grouped = parseArgv(params, ['-nv' + short, ...rest]);
+				const separate = parseArgv(params, ['-n', '-v', '-' + short, ...rest]);
+				a.equalValues(grouped, separate);
+				a.equalValues(grouped.$, ['first', 'second']);
+			}
+		});
+
+		a.test('leaves values positional after a non-boolean prefix', a => {
+			const params = { ...options, ...numeric };
+			const result = parseArgv(params, ['-ovg', 'first']);
+			a.equal(result.grep, '');
+			a.equalValues(result.$, ['first']);
+		});
+
+		a.test('respects -- after a grouped option', a => {
+			const result = parseArgv(numeric, ['-vo', '--', '-12', '-v']);
+			a.equal(result.offset, 0);
+			a.equalValues(result.$, ['-12', '-v']);
+		});
+
 		a.test('accepts negative integers after numeric options', a => {
 			const expected = parseArgv(numeric, ['--offset=-12']);
 			a.equal(expected.offset, -12);
@@ -338,6 +367,8 @@ export default spec('program', s => {
 				one: { short: '1', type: 'boolean', help: 'one' },
 				two: { short: '2', type: 'boolean', help: 'two' },
 			} as const;
+			const grouped = parseArgv(digits, ['-vo', '-12']);
+			a.equalValues(grouped, parseArgv(digits, ['-v', '-o', '-12']));
 			for (const option of ['--offset', '-o']) {
 				const single = parseArgv(digits, [option, '-1']);
 				a.equal(single.offset, 0);

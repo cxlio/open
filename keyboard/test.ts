@@ -286,6 +286,75 @@ export default spec('keyboard', s => {
 	});
 
 	s.test('handleKeyboard', it => {
+		for (const [key, keypad, main] of [
+			['+', 'NumpadAdd', 'Equal'],
+			['*', 'NumpadMultiply', 'Digit8'],
+		] as const) {
+			it.should(`match ${keypad} to literal and main keyboard shortcuts`, a => {
+				const element = a.element('div');
+				let live: string;
+				let entry: string;
+				a.afterAll(handleKeyboard({
+					element,
+					onKey(value, sequence) {
+						live = value;
+						entry = sequence.join(' ');
+						return true;
+					},
+				}));
+				for (const ctrlKey of [false, true]) {
+					const expected = normalize(ctrlKey ? 'ctrl+' + key : key);
+					for (const code of [keypad, main]) {
+						const shiftKey = code === main;
+						const event = new KeyboardEvent('keydown', {
+							key, code, ctrlKey, shiftKey,
+						});
+						live = '';
+						entry = '';
+						element.dispatchEvent(event);
+						a.equal(live, expected);
+						a.equal(entry, expected);
+						a.equal(normalize(live), live);
+						a.equal(event.shiftKey, shiftKey);
+					}
+				}
+			});
+
+			it.should(`keep raw ${keypad} with an undefined shift map`, a => {
+				const element = a.element('div');
+				let live = '';
+				a.afterAll(handleKeyboard({
+					element,
+					layout: { shiftMap: undefined },
+					onKey(value) {
+						live = value;
+						return true;
+					},
+				}));
+				element.dispatchEvent(new KeyboardEvent('keydown', { key, code: keypad }));
+				a.equal(live, key);
+			});
+
+			it.should(`preserve custom translation of ${keypad}`, a => {
+				const element = a.element('div');
+				let live = '';
+				a.afterAll(handleKeyboard({
+					element,
+					layout: {
+						translate: ev => ev.ctrlKey && !ev.shiftKey ? ev.code : '',
+					},
+					onKey(value) {
+						live = value;
+						return true;
+					},
+				}));
+				element.dispatchEvent(new KeyboardEvent('keydown', {
+					key, code: keypad, ctrlKey: true,
+				}));
+				a.equal(live, 'ctrl+' + keypad);
+			});
+		}
+
 		for (const consumed of [false, true]) {
 			it.should(`pass the original event when consumed=${consumed}`, a => {
 				const parent = a.element('div');

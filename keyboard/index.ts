@@ -164,6 +164,14 @@ export const KeyboardLayoutData: Record<string, KeyboardLayout> = {
 	'en-US': enUsKeyboardLayout,
 };
 
+function keypadBaseKey(code: string, key: string, shiftMap: KeyboardLayout['shiftMap']) {
+	if (
+		(code === 'NumpadAdd' && key === '+') ||
+		(code === 'NumpadMultiply' && key === '*')
+	)
+		return shiftMap?.[key];
+}
+
 /**
  * The `keyboardEventToString` function converts a `Key` object to a string that represents the key combination pressed.
  * It checks individual modifier keys (`ctrlKey`, `altKey`, `shiftKey`, and `metaKey`) and constructs a concatenated
@@ -178,7 +186,7 @@ export const KeyboardLayoutData: Record<string, KeyboardLayout> = {
  */
 function keyboardEventToString(
 	ev: Key,
-	{ translate, altName, modName }: InternalKeyboardLayout,
+	{ translate, altName, modName, shiftMap }: InternalKeyboardLayout,
 ) {
 	const key = ev.key;
 	if (
@@ -192,13 +200,18 @@ function keyboardEventToString(
 		return '';
 
 	const ch = translate(ev);
+	const keypadBase =
+		translate === defaultTranslate
+			? keypadBaseKey(ev.code, ch, shiftMap)
+			: undefined;
 	let result;
 	if (ev.ctrlKey) result = 'ctrl';
 	if (ev.altKey) result = result ? result + '+' + altName : altName;
-	if (ev.shiftKey) result = result ? result + '+shift' : 'shift';
+	if (ev.shiftKey || keypadBase) result = result ? result + '+shift' : 'shift';
 	if (ev.metaKey) result = result ? result + '+' + modName : modName;
 
-	return result ? result + '+' + ch : ch;
+	const base = keypadBase || ch;
+	return result ? result + '+' + base : base;
 }
 
 /**

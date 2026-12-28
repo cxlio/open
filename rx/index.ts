@@ -1540,32 +1540,53 @@ export function zip(...observables: Observable<unknown>[]) {
 	return observables.length === 0
 		? EMPTY
 		: new Observable<unknown>(subs => {
-				const buffer: (unknown[] | undefined)[] = new Array(
-					observables.length,
-				);
+				const buffer = observables.map(source => ({
+					source,
+					values: new Array<unknown>(),
+					head: 0,
+				}));
+
+				function dequeue(bucket: (typeof buffer)[number]) {
+					const { values, head } = bucket;
+					if (values.length === 1) return values.pop();
+					const value = values[head];
+					values[head] = undefined;
+					bucket.head++;
+					if (bucket.head === values.length) {
+						values.length = 0;
+						bucket.head = 0;
+					} else if (
+						bucket.head >= 64 &&
+						bucket.head * 2 >= values.length
+					) {
+						bucket.values = values.slice(bucket.head);
+						bucket.head = 0;
+					}
+					return value;
+				}
 
 				function flush() {
-					let hasNext = true;
-					while (hasNext) {
-						for (const bucket of buffer) {
-							if (!bucket || bucket.length === 0) hasNext = false;
-							else if (bucket[0] === Terminator)
+					while (!subs.closed) {
+						let ready = true;
+						for (const { values, head } of buffer) {
+							if (head === values.length) ready = false;
+							else if (values[head] === Terminator)
 								return subs.complete();
 						}
-						if (hasNext) subs.next(buffer.map(b => b?.shift()));
+						if (!ready) return;
+						subs.next(buffer.map(dequeue));
 					}
 				}
-				for (const [id, o] of observables.entries()) {
+				for (const bucket of buffer) {
 					if (subs.closed) break;
-					const bucket: unknown[] = (buffer[id] = []);
-					o.subscribe({
+					bucket.source.subscribe({
 						next(val) {
-							bucket.push(val);
+							bucket.values.push(val);
 							flush();
 						},
 						error: subs.error,
 						complete() {
-							bucket.push(Terminator);
+							bucket.values.push(Terminator);
 							flush();
 						},
 						signal: subs.signal,

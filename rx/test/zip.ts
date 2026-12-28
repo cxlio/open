@@ -1,8 +1,45 @@
 import { cold, expectLog, expectSetupTermination } from './util.js';
-import { zip, from, EMPTY, of, throwError } from '../index.js';
+import { zip, from, observable, EMPTY, of, throwError } from '../index.js';
 import { spec } from '@cxl/spec';
 
 export default spec('zip', it => {
+	it.should('drain a large synchronous backlog in order', a => {
+		const values = Array.from({ length: 100_000 }, (_, i) => i);
+		let count = 0;
+		let ordered = true;
+		let completions = 0;
+
+		zip(from(values), from(values)).subscribe({
+			next([left, right]) {
+				if (left !== count || right !== count) ordered = false;
+				count++;
+			},
+			complete: () => completions++,
+		});
+
+		a.equal(ordered, true);
+		a.equal(count, values.length);
+		a.equal(completions, 1);
+	});
+
+	for (const limit of [false, true]) {
+		const reason = limit ? 'take(1)' : 'exhausting a completed input';
+		it.should(`stop the longer synchronous input after ${reason}`, a => {
+			let sent = 0;
+			let teardowns = 0;
+			const longer = observable<number>(subs => {
+				subs.signal.subscribe(() => teardowns++);
+				while (!subs.closed && sent < 5) subs.next(++sent);
+			});
+			const pairs = zip(of('a', 'b'), longer);
+
+			if (limit) expectLog(a, pairs.take(1), '(a,1|)');
+			else expectLog(a, pairs, '(a,1b,2|)');
+			a.equal(sent, limit ? 1 : 2);
+			a.equal(teardowns, 1);
+		});
+	}
+
 	it.should('skip later inputs after a synchronous error', a => {
 		const error = new Error('failed');
 		expectSetupTermination(a, zip, throwError(error), error);

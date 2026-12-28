@@ -146,6 +146,30 @@ export default spec('keyboard', s => {
 		}
 	});
 
+	s.should('join spaced trailing modifiers without consuming later keys', a => {
+		for (const modKey of ['ctrlKey', 'metaKey'] as const) {
+			const layout = { ...enUsKeyboardLayout, modKey };
+			for (const input of ['X + Mod', 'X +Mod']) {
+				a.equalValues(parseKey(input, layout), parseKey('X+Mod', layout));
+				a.equal(normalize(input, layout), normalize('X+Mod', layout));
+			}
+		}
+		for (const [input, expected] of [
+			['Ctrl + X + Shift', 'ctrl+shift+x'],
+			['X + Ctrl Y', 'ctrl+x y'],
+			['X + Command', 'meta+x'],
+			['x +', 'x shift+='],
+			['ctrl++ x', 'ctrl+shift+= x'],
+			['x + y', 'x shift+= y'],
+			['x + ctrl+y', 'x shift+= ctrl+y'],
+			['x + ctrl + shift + y', 'x shift+= ctrl+shift+y'],
+			['x + ctrl + shift', 'ctrl+shift+x'],
+		] as const) {
+			a.equalValues(parseKey(input), parseKey(expected));
+			a.equal(normalize(input, { ...enUsKeyboardLayout, modName: 'meta' }), expected);
+		}
+	});
+
 	s.should('parse long shortcuts and subsequent mixed-case input', (a: TestApi) => {
 		const count = 8000;
 		const input = 'CTRL+X '.repeat(count).trim();

@@ -83,8 +83,13 @@ const navigator =
 		: { language: 'en-US', platform: 'nodejs' };
 
 const IS_MAC = /Mac|iPod|iPhone|iPad/;
-const PARSE_KEY =
-	/(?:(shift|ctrl|control|alt|option|meta|command|cmd|mod)\s*|([^\s+]+|\+))(\+)?/g;
+const MODIFIER = 'shift|ctrl|control|alt|option|meta|command|cmd|mod';
+const MODIFIER_SUFFIX = String.raw`\+\s*(?:${MODIFIER})`;
+const TRAILING_MODIFIER = String.raw`\s+(?=${MODIFIER_SUFFIX}(?:\s*${MODIFIER_SUFFIX})*(?!\s*\+)(?=\s|$))`;
+const PARSE_KEY = new RegExp(
+	String.raw`(?:(${MODIFIER})\s*|([^\s+]+)(?:${TRAILING_MODIFIER})?|(\+))(\+)?`,
+	'g',
+);
 
 const SHIFT_MAP: Record<string, string | undefined> = {
 	'?': '/',
@@ -346,7 +351,7 @@ function _parseKey(
 	let event = newKey();
 
 	while ((match = PARSE_KEY.exec(input))) {
-		const ch = match[1] ?? match[2] ?? '';
+		const ch = match[1] ?? match[2] ?? match[3] ?? '';
 		if (ch === 'shift') event.shiftKey = true;
 		else if (ch === 'ctrl' || ch === 'control') event.ctrlKey = true;
 		else if (ch === 'alt' || ch === 'option') event.altKey = true;
@@ -361,7 +366,7 @@ function _parseKey(
 			} else event.key = ch;
 		}
 
-		if (match[3] !== '+') {
+		if (match[4] !== '+') {
 			sequence.push(event);
 			event = newKey();
 		}

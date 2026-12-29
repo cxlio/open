@@ -520,6 +520,12 @@ export default spec('program', s => {
 
 	for (const [chunks, value, raw = false] of [
 		...arrows,
+		[['\u001b[200~sample\u001b[201~\r'], 'sample'],
+		[[...'\u001b[200~', 'sample', ...'\u001b[201~', '\r'], 'sample', true],
+		[['a\u001b[200~', [0xf0, 0x9f], [0x98, 0x80], '\u001b[201~b\n'], 'a😀b'],
+		[['\u001b[200~first\rsecond\u001b[201~'], 'first'],
+		[['\u001b[202~\u001b[200X\u001b[201\r'], '\u001b[202~\u001b[200X\u001b[201'],
+		[['\u001b[20\u001b[200~a\u001b[D\u001b[201~\bB\n'], '\u001b[20B'],
 		[['[AOD😀\r'], '[AOD😀'],
 		[['\u001b[X\u001bO\r'], '\u001b[X\u001bO'],
 		[['a\u001b[D\b😀\r'], '😀'],
@@ -538,7 +544,7 @@ export default spec('program', s => {
 		[['\u0015\u0015text\r'], 'text'],
 		[['\b\r'], ''],
 		[['\n'], ''],
-	] satisfies [string[], string, boolean?][]) {
+	] satisfies [(string | number[])[], string, boolean?][]) {
 		s.test(`masked input submits ${JSON.stringify(chunks)}`, a => {
 			const { status, stdout, stderr } = maskedInput(chunks, undefined, raw);
 			a.equal(stderr, '');

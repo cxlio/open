@@ -591,6 +591,12 @@ export async function input({
 	return queueInput(stdin, prompt, mask);
 }
 
+const ignoredMaskedSequences = [
+	'\u001b[A', '\u001b[B', '\u001b[C', '\u001b[D',
+	'\u001bOA', '\u001bOB', '\u001bOC', '\u001bOD',
+	'\u001b[200~', '\u001b[201~',
+];
+
 async function readTTYLine(
 	stdin: NodeJS.ReadStream,
 	checkFailure: () => void,
@@ -646,14 +652,17 @@ async function readTTYLine(
 	const onData = (chunk: string | Buffer) => {
 		for (const ch of typeof chunk === 'string' ? chunk : decoder.write(chunk)) {
 			if (prefix) {
-				if (prefix.length === 1 && (ch === '[' || ch === 'O')) {
-					prefix += ch;
+				const candidate = prefix + ch;
+				if (ignoredMaskedSequences.includes(candidate)) {
+					prefix = '';
 					continue;
 				}
-				const arrow = prefix.length === 2 && 'ABCD'.includes(ch);
-				if (!arrow) value.push(...prefix);
+				if (ignoredMaskedSequences.some(sequence => sequence.startsWith(candidate))) {
+					prefix = candidate;
+					continue;
+				}
+				value.push(...prefix);
 				prefix = '';
-				if (arrow) continue;
 			}
 			if (ch === '\u001b') {
 				prefix = ch;

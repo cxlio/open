@@ -540,9 +540,10 @@ export async function input({
 		if (stdin.errored) throw stdin.errored;
 		if (stdin.closed || stdin.readableEnded) throw new Error('End of input');
 
+		const wasRaw = stdin.isRaw;
 		class PromptStream extends PassThrough {
 			setRawMode(enabled: boolean) {
-				return stdin.setRawMode(enabled);
+				if (!wasRaw) stdin.setRawMode(enabled);
 			}
 		}
 		const stream = new PromptStream();

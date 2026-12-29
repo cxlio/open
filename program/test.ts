@@ -136,8 +136,21 @@ export default spec('program', s => {
 		});
 	}
 
-	for (const mode of ['empty', 'partial', 'closed', 'line', 'error', 'redirected', 'retry']) {
-		s.test('unmasked TTY input: ' + mode, async a => {
+	for (const [mode, raw = false, keepOpen = false] of [
+		['empty'],
+		['partial'],
+		['closed'],
+		['line'],
+		['error'],
+		['redirected'],
+		['retry'],
+		['line', false, true],
+		['line', true, true],
+		['error', false, true],
+		['error', true, true],
+	] as const) {
+		const suffix = keepOpen ? ` (open, raw=${raw})` : '';
+		s.test('unmasked TTY input: ' + mode + suffix, async a => {
 			const url = new URL('./index.js', import.meta.url).href;
 			const script = `
 				import assert from 'node:assert/strict';
@@ -147,7 +160,7 @@ export default spec('program', s => {
 				const mode = ${JSON.stringify(mode)};
 				const stdin = Object.assign(new PassThrough(), {
 					isTTY: true,
-					isRaw: false,
+					isRaw: ${raw},
 					setRawMode(enabled) { this.isRaw = enabled; },
 				});
 				Object.defineProperty(process, 'stdin', { value: stdin });
@@ -167,12 +180,13 @@ export default spec('program', s => {
 				const result = input({ prompt: 'Name: ' });
 				if (mode === 'line') stdin.write('Alice\\n');
 				if (mode === 'partial' || mode === 'redirected') stdin.write('partial');
-				stdin.destroy(mode === 'error' ? failure : undefined);
+				if (!${keepOpen}) stdin.destroy(mode === 'error' ? failure : undefined);
+				else if (mode === 'error') stdin.emit('error', failure);
 				if (mode === 'line') assert.equal(await result, 'Alice');
 				else if (mode === 'error') await assert.rejects(result, e => e === failure);
 				else await assert.rejects(result, { message: 'End of input' });
 				clearTimeout(timer);
-				assert.equal(stdin.isRaw, false);
+				assert.equal(stdin.isRaw, ${raw});
 				for (const event of ['data', 'close', 'error'])
 					assert.equal(stdin.listenerCount(event), 0, event);
 			`;

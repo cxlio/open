@@ -214,6 +214,117 @@ export default spec('program', s => {
 		});
 	}
 
+	for (const [firstMask, secondMask, mode] of [
+		[true, false, 'lines'],
+		[false, true, 'lines'],
+		[true, true, 'lines'],
+		[false, false, 'lines'],
+		[false, true, 'end'],
+		[true, false, 'close'],
+		[false, true, 'error'],
+		[true, false, 'retry'],
+		[true, false, 'handoff'],
+		[false, true, 'handoff'],
+		[true, false, 'reentrant'],
+		[false, true, 'setup'],
+		[false, false, 'raw'],
+		[true, false, 'raw'],
+		[true, false, 'failfast'],
+	] as const) {
+		s.test(`overlapping TTY input: ${firstMask}/${secondMask} ${mode}`, async a => {
+			const url = new URL('./index.js', import.meta.url).href;
+			const script = `
+				import assert from 'node:assert/strict';
+				import { PassThrough } from 'node:stream';
+				import { setImmediate } from 'node:timers/promises';
+				import { input } from ${JSON.stringify(url)};
+				const mode = '${mode}';
+				const stdin = Object.assign(new PassThrough(), {
+					isTTY: true,
+					isRaw: ${secondMask},
+					setRawMode(enabled) {
+						if (mode === 'raw' && enabled) this.emit('error', failure);
+						else this.isRaw = enabled;
+					},
+				});
+				Object.defineProperty(process, 'stdin', { value: stdin });
+				process.stdout.isTTY = true;
+				let output = '';
+				const failure = new Error('stream failure');
+				let second;
+				const next = () => input({ prompt: 'Two:', mask: ${secondMask} });
+				process.stdout.write = chunk => {
+					output += chunk;
+					if (mode === 'setup' && chunk === 'One:') stdin.emit('error', failure);
+					if (mode === 'reentrant' && chunk === 'One:') second = next();
+					return true;
+				};
+				const counts = () => ['data', 'end', 'close', 'error'].map(
+					event => stdin.listenerCount(event)
+				);
+				const baseline = counts();
+				const first = input({ prompt: 'One:', mask: ${firstMask} });
+				second ??= next();
+				const calls = [first, second];
+				if (mode === 'failfast') calls.push(next());
+				const both = Promise.allSettled(calls);
+				assert.equal(output, 'One:');
+				if (mode === 'lines' || mode === 'reentrant') {
+					let settled = false;
+					second.then(() => settled = true);
+					stdin.write('alpha\\r');
+					assert.equal(await first, 'alpha');
+					await setImmediate();
+					assert.equal(settled, false);
+					assert.equal(output, 'One:' + (${firstMask} ? '\\n' : 'alpha\\r\\n') + 'Two:');
+					stdin.write('beta\\r');
+					assert.equal(await second, 'beta');
+					assert.equal(output, 'One:' + (${firstMask} ? '\\n' : 'alpha\\r\\n')
+						+ 'Two:' + (${secondMask} ? '\\n' : 'beta\\r\\n'));
+				} else {
+					if (mode === 'failfast') {
+						const failed = Promise.all(calls);
+						stdin.emit('error', failure);
+						assert.equal(await failed.catch(e => e), failure);
+						const retry = input({ prompt: 'Retry:' });
+						stdin.write('ok\\r');
+						assert.equal(await retry, 'ok');
+					}
+					if (mode === 'end') stdin.end();
+					if (mode === 'close') stdin.destroy();
+					if (mode === 'error') stdin.destroy(failure);
+					if (mode === 'handoff') stdin.write('alpha\\r');
+					if (mode === 'retry' || mode === 'handoff') stdin.emit('error', failure);
+					const results = await both;
+					if (mode === 'handoff') {
+						assert.deepEqual(results.shift(), { status: 'fulfilled', value: 'alpha' });
+						assert.equal(output, 'One:' + (${firstMask} ? '\\n' : 'alpha\\r\\n'));
+					} else if (mode !== 'failfast') assert.equal(output, 'One:');
+					for (const result of results) {
+						assert.equal(result.status, 'rejected');
+						if (mode === 'end' || mode === 'close')
+							assert.equal(result.reason.message, 'End of input');
+						else assert.equal(result.reason, failure);
+					}
+					if (mode === 'retry' || mode === 'handoff') {
+						const retry = input({ prompt: 'Retry:' });
+						stdin.write('ok\\r');
+						assert.equal(await retry, 'ok');
+					}
+				}
+				assert.equal(stdin.isRaw, ${secondMask});
+				assert.ok(stdin.isPaused());
+				assert.deepEqual(counts(), baseline);
+			`;
+			const { stderr } = await promisify(childProcess.execFile)(
+				process.execPath,
+				['--input-type=module', '-e', script],
+				{ timeout: 3000 },
+			);
+			a.equal(stderr, '');
+		});
+	}
+
 	for (const mode of ['pipe', 'tty', 'masked']) {
 		for (const schedule of ['microtask', 'immediate']) {
 			s.test(`input error after answer: ${mode} (${schedule})`, async a => {

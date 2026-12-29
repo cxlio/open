@@ -456,17 +456,49 @@ const pipedInputs = new WeakMap<
 	{ decoder: StringDecoder; rest: string; afterCR: boolean }
 >();
 
-const pendingInputs = new WeakMap<NodeJS.ReadStream, Promise<string>>();
+interface InputQueue {
+	tail?: Promise<string>;
+	failure?: Error;
+	onError: (error: Error) => void;
+}
 
-async function pipedInput(stdin: NodeJS.ReadStream) {
-	const previous = pendingInputs.get(stdin);
-	const read = () => readPipedLine(stdin);
-	const current = previous ? previous.then(read) : read();
-	pendingInputs.set(stdin, current);
+const pendingInputs = new WeakMap<NodeJS.ReadStream, InputQueue>();
+
+async function queueInput(stdin: NodeJS.ReadStream, prompt: string, mask?: boolean) {
+	const queue: InputQueue = pendingInputs.get(stdin) ?? {
+		onError: error => {
+			queue.failure ??= error;
+		},
+	};
+	const checkFailure = () => {
+		if (queue.failure) throw queue.failure;
+	};
+	const read = async () => {
+		if (!stdin.isTTY) return readPipedLine(stdin);
+		checkFailure();
+		process.stdout.write(prompt);
+		checkFailure();
+		return readTTYLine(stdin, checkFailure, mask);
+	};
+	const previous = queue.tail;
+	const { promise: current, resolve } = Promise.withResolvers<string>();
+	queue.tail = current;
+	if (!previous) {
+		pendingInputs.set(stdin, queue);
+		if (stdin.isTTY) stdin.on('error', queue.onError);
+	}
+	resolve(previous ? previous.then(read) : read());
+	let failed = true;
 	try {
-		return await current;
+		const answer = await current;
+		failed = false;
+		return answer;
 	} finally {
-		if (pendingInputs.get(stdin) === current) pendingInputs.delete(stdin);
+		if ((failed || queue.tail === current) && pendingInputs.get(stdin) === queue) {
+			pendingInputs.delete(stdin);
+			if (failed && stdin.isTTY) stdin.pause();
+			stdin.off('error', queue.onError);
+		}
 	}
 }
 
@@ -551,11 +583,20 @@ export async function input({
 	prompt: string;
 	mask?: boolean;
 }) {
-	process.stdout.write(prompt);
-
 	const stdin = process.stdin;
+	if (!stdin.isTTY) {
+		process.stdout.write(prompt);
+		if (mask) throw new Error('Masked input requires a TTY');
+	}
+	return queueInput(stdin, prompt, mask);
+}
+
+async function readTTYLine(
+	stdin: NodeJS.ReadStream,
+	checkFailure: () => void,
+	mask?: boolean,
+) {
 	if (!mask) {
-		if (!stdin.isTTY) return pipedInput(stdin);
 		if (stdin.errored) throw stdin.errored;
 		if (stdin.closed || stdin.readableEnded) throw new Error('End of input');
 
@@ -575,6 +616,7 @@ export async function input({
 		const { promise, resolve, reject } = Promise.withResolvers<string>();
 		const onClose = () => reject(new Error('End of input'));
 		try {
+			checkFailure();
 			rl.once('line', resolve);
 			rl.once('close', onClose);
 			rl.once('error', reject);
@@ -594,8 +636,6 @@ export async function input({
 			stream.destroy();
 		}
 	}
-
-	if (!stdin.isTTY) throw new Error('Masked input requires a TTY');
 
 	const wasRaw = stdin.isRaw;
 	const { promise, resolve, reject } = Promise.withResolvers<string>();
@@ -621,6 +661,7 @@ export async function input({
 		if (stdin.readableEnded || stdin.closed) onEnd();
 		else {
 			stdin.setRawMode(true);
+			checkFailure();
 			stdin.once('end', onEnd);
 			stdin.once('close', onEnd);
 			stdin.once('error', reject);

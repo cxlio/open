@@ -637,11 +637,31 @@ function takeEncodedInput(
 		: bytes;
 }
 
+function ttyEncoding(stdin: NodeJS.ReadStream) {
+	const encoding = stdin.readableEncoding;
+	const switchEncoding = encoding && !['utf8', 'hex', 'latin1'].includes(encoding);
+	const byteEncoding = switchEncoding ? 'latin1' : encoding;
+	return {
+		byteEncoding,
+		prepare() {
+			if (!switchEncoding) return;
+			const buffered = takeEncodedInput(stdin, encoding);
+			stdin.setEncoding('latin1');
+			return buffered;
+		},
+		restore() {
+			if (switchEncoding && stdin.readableEncoding !== encoding)
+				stdin.setEncoding(encoding);
+		},
+	};
+}
+
 async function readTTYLine(
 	stdin: NodeJS.ReadStream,
 	checkFailure: () => void,
 	mask?: boolean,
 ) {
+	const { byteEncoding, prepare, restore } = ttyEncoding(stdin);
 	if (!mask) {
 		if (stdin.errored) throw stdin.errored;
 		if (stdin.closed || stdin.readableEnded) throw new Error('End of input');
@@ -652,7 +672,7 @@ async function readTTYLine(
 				if (!wasRaw) stdin.setRawMode(enabled);
 			}
 		}
-		const stream = new PromptStream();
+		const stream = new PromptStream({ defaultEncoding: byteEncoding ?? 'utf8' });
 		const rl = readline.createInterface({
 			terminal: Boolean(process.stdout.isTTY),
 			prompt: '',
@@ -668,6 +688,8 @@ async function readTTYLine(
 			rl.once('error', reject);
 			stdin.once('error', reject);
 			stdin.once('close', onClose);
+			const buffered = prepare();
+			if (buffered?.length) stream.write(buffered);
 			stdin.pipe(stream);
 			return await promise;
 		} finally {
@@ -680,6 +702,7 @@ async function readTTYLine(
 			stdin.off('close', onClose);
 			rl.close();
 			stream.destroy();
+			restore();
 		}
 	}
 
@@ -688,9 +711,6 @@ async function readTTYLine(
 	const value: string[] = [];
 	const onEnd = () => reject(new Error('End of input'));
 	const decoder = new StringDecoder('utf8');
-	const encoding = stdin.readableEncoding;
-	const switchEncoding = encoding && !['utf8', 'hex', 'latin1'].includes(encoding);
-	const byteEncoding = switchEncoding ? 'latin1' : encoding;
 	let prefix = '';
 	const onData = (chunk: string | Buffer) => {
 		if (typeof chunk === 'string' && byteEncoding && byteEncoding !== 'utf8')
@@ -739,8 +759,7 @@ async function readTTYLine(
 			stdin.once('end', onEnd);
 			stdin.once('close', onEnd);
 			stdin.once('error', reject);
-			const buffered = switchEncoding ? takeEncodedInput(stdin, encoding) : undefined;
-			if (switchEncoding) stdin.setEncoding('latin1');
+			const buffered = prepare();
 			stdin.on('data', onData);
 			if (buffered) onData(buffered);
 			stdin.resume();
@@ -754,7 +773,7 @@ async function readTTYLine(
 		stdin.off('close', onEnd);
 		releaseInputErrorHandler(stdin, reject);
 		stdin.pause();
-		if (switchEncoding && stdin.readableEncoding !== encoding) stdin.setEncoding(encoding);
+		restore();
 		if (stdin.isRaw !== wasRaw) stdin.setRawMode(wasRaw);
 	}
 }

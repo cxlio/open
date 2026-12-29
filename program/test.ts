@@ -218,6 +218,69 @@ export default spec('program', s => {
 		});
 	}
 
+	[true, false].forEach(terminal => {
+		s.test('encoded unmasked TTY input, terminal=' + terminal, async a => {
+			const url = new URL('./index.js', import.meta.url).href;
+			const script = `
+				import assert from 'node:assert/strict';
+				import { PassThrough } from 'node:stream';
+				import { input } from ${JSON.stringify(url)};
+				process.stdout.isTTY = ${terminal};
+				const timer = setTimeout(() => assert.fail('input did not settle'), 1500);
+				for (const encoding of [null, 'utf8', 'latin1', 'hex', 'base64', 'base64url', 'ascii', 'utf16le']) {
+					const raw = !${terminal};
+					const stdin = Object.assign(new PassThrough(), {
+						isTTY: true,
+						isRaw: raw,
+						setRawMode(enabled) { this.isRaw = enabled; },
+					});
+					Object.defineProperty(process, 'stdin', { value: stdin, configurable: true });
+					if (encoding) stdin.setEncoding(encoding);
+					const counts = () => ['data', 'end', 'close', 'error'].map(e => stdin.listenerCount(e));
+					const baseline = counts();
+					const check = () => {
+						assert.equal(stdin.readableEncoding, encoding);
+						assert.equal(stdin.isRaw, raw);
+						assert.ok(stdin.isPaused());
+						assert.deepEqual(counts(), baseline);
+					};
+					const ask = () => input({ prompt: '' });
+					const line = Buffer.from('café\\r');
+					const buffered = encoding === 'base64' ? 2 : 0;
+					if (buffered) stdin.write(line.subarray(0, buffered));
+					const first = ask();
+					const second = ask();
+					stdin.write(line.subarray(buffered, 4));
+					stdin.write(line.subarray(4));
+					assert.equal(await first, 'café', encoding);
+					stdin.write('next\\r');
+					assert.equal(await second, 'next');
+					check();
+					const failed = ask();
+					const error = new Error('stream failure');
+					stdin.emit('error', error);
+					await assert.rejects(failed, e => e === error);
+					check();
+					const retry = ask();
+					stdin.write('ok\\r');
+					assert.equal(await retry, 'ok');
+					check();
+					const closed = ask();
+					stdin.destroy();
+					await assert.rejects(closed, { message: 'End of input' });
+					check();
+				}
+				clearTimeout(timer);
+			`;
+			const { stderr } = await promisify(childProcess.execFile)(
+				process.execPath,
+				['--input-type=module', '-e', script],
+				{ timeout: 3000 },
+			);
+			a.equal(stderr, '');
+		});
+	});
+
 	for (const [firstMask, secondMask, mode, encoding] of [
 		[true, false, 'lines'],
 		[false, true, 'lines'],

@@ -541,6 +541,31 @@ export default spec('program', s => {
 		});
 	}
 
+	for (const raw of [false, true]) {
+		for (const [chunk, value] of [
+			['\u0004', null],
+			['secret\u0015\u0004', null],
+			['\u0004extra\u0003', null],
+			['secret\u0004\r', 'secret'],
+		] as const) {
+			s.test('masked Ctrl+D ' + JSON.stringify(chunk) + ' raw=' + raw, a => {
+				const { status, stdout, stderr } = maskedInput([chunk], undefined, raw);
+				a.equal(stderr, '');
+				a.equal(status, 0);
+				const outcome = value === null ? { error: 'End of input' } : { value };
+				const expected = {
+					...outcome,
+					encoding: null,
+					raw,
+					paused: true,
+					listeners: 0,
+				};
+				const prompt = value === null ? 'Password: ' : 'Password: \n';
+				a.equal(stdout, prompt + JSON.stringify(expected) + '\n');
+			});
+		}
+	}
+
 	for (const [interrupt, partial, raw] of [
 		['end', '', false],
 		['end', 'partial', false],

@@ -649,6 +649,11 @@ async function readTTYLine(
 				resolve(value.join(''));
 				return;
 			}
+			if (ch === '\u0004') {
+				if (value.length) continue;
+				stdin.off('data', onData);
+				return onEnd();
+			}
 			if (ch === '\u0003') process.exit(130);
 			else if (ch === '\u0015') value.length = 0;
 			else if (ch === '\b' || ch === '\u007f') value.pop();

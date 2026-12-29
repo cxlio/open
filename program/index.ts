@@ -456,7 +456,21 @@ const pipedInputs = new WeakMap<
 	{ decoder: StringDecoder; rest: string; afterCR: boolean }
 >();
 
+const pendingInputs = new WeakMap<NodeJS.ReadStream, Promise<string>>();
+
 async function pipedInput(stdin: NodeJS.ReadStream) {
+	const previous = pendingInputs.get(stdin);
+	const read = () => readPipedLine(stdin);
+	const current = previous ? previous.then(read) : read();
+	pendingInputs.set(stdin, current);
+	try {
+		return await current;
+	} finally {
+		if (pendingInputs.get(stdin) === current) pendingInputs.delete(stdin);
+	}
+}
+
+async function readPipedLine(stdin: NodeJS.ReadStream) {
 	const state = pipedInputs.get(stdin) ?? {
 		decoder: new StringDecoder(),
 		rest: '',

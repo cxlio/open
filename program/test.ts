@@ -315,6 +315,61 @@ export default spec('program', s => {
 		});
 	}
 
+	for (const mode of ['batch', 'later', 'eof', 'short', 'error', 'close']) {
+		s.test('overlapping piped input: ' + mode, async a => {
+			const url = new URL('./index.js', import.meta.url).href;
+			const count = ['batch', 'later', 'eof'].includes(mode) ? 2 : 3;
+			const script = `
+				import assert from 'node:assert/strict';
+				import { PassThrough } from 'node:stream';
+				import { setImmediate } from 'node:timers/promises';
+				import { input } from ${JSON.stringify(url)};
+				const mode = ${JSON.stringify(mode)};
+				const stdin = new PassThrough();
+				Object.defineProperty(process, 'stdin', { value: stdin });
+				const counts = () => ['data', 'end', 'error', 'close'].map(
+					event => stdin.listenerCount(event)
+				);
+				const before = counts();
+				const timer = setTimeout(() => assert.fail('input did not settle'), 1000);
+				const pending = Array.from({ length: ${count} }, (_, i) =>
+					input({ prompt: String(i) }).catch(error => error)
+				);
+				const failure = new Error('stream failure');
+				if (mode === 'batch') stdin.write('alpha\\nbeta\\n');
+				else if (mode === 'short') stdin.end('alpha\\nbeta\\n');
+				else if (mode === 'error' || mode === 'close') {
+					stdin.write('alpha\\npartial');
+					stdin.destroy(mode === 'error' ? failure : undefined);
+				} else {
+					stdin.write('alpha\\n');
+					assert.equal(await pending[0], 'alpha');
+					assert.equal(await Promise.race([pending[1], setImmediate('pending')]), 'pending');
+					if (mode === 'later') stdin.write('beta\\n');
+					else stdin.end();
+				}
+				const results = await Promise.all(pending);
+				assert.equal(results.shift(), 'alpha');
+				if (['batch', 'later', 'short'].includes(mode)) assert.equal(results.shift(), 'beta');
+				for (const error of results) {
+					if (mode === 'error') assert.equal(error, failure);
+					else assert.equal(error.message, mode === 'close' ? 'Input closed' : 'End of input');
+				}
+				clearTimeout(timer);
+				await setImmediate();
+				assert.deepEqual(counts(), before);
+				assert.ok(stdin.isPaused());
+			`;
+			const { stdout, stderr } = await promisify(childProcess.execFile)(
+				process.execPath,
+				['--input-type=module', '-e', script],
+				{ timeout: 3000 },
+			);
+			a.equal(stderr, '');
+			a.equal(stdout, '012'.slice(0, count));
+		});
+	}
+
 	s.test('piped input preserves split CRLF and UTF-8 across prompts', async a => {
 		const url = new URL('./index.js', import.meta.url).href;
 		const script = `

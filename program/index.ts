@@ -447,6 +447,10 @@ interface OperationResult<T> {
 	result: T;
 }
 
+function releaseInputErrorHandler(stdin: NodeJS.ReadStream, handler: (error: Error) => void) {
+	if (!stdin.destroyed || !stdin.errored) stdin.off('error', handler);
+}
+
 const pipedInputs = new WeakMap<
 	NodeJS.ReadStream,
 	{ decoder: StringDecoder; rest: string; afterCR: boolean }
@@ -464,6 +468,7 @@ async function pipedInput(stdin: NodeJS.ReadStream) {
 	let answered = false;
 
 	function onError(error: Error) {
+		if (answered) return;
 		pipedInputs.delete(stdin);
 		reject(error);
 	}
@@ -521,7 +526,7 @@ async function pipedInput(stdin: NodeJS.ReadStream) {
 		stdin.off('data', onData);
 		stdin.off('end', onEnd);
 		stdin.off('close', onClose);
-		stdin.off('error', onError);
+		releaseInputErrorHandler(stdin, onError);
 	}
 }
 
@@ -569,7 +574,7 @@ export async function input({
 			rl.off('error', reject);
 			stdin.unpipe(stream);
 			stdin.pause();
-			stdin.off('error', reject);
+			releaseInputErrorHandler(stdin, reject);
 			stdin.off('close', onClose);
 			rl.close();
 			stream.destroy();
@@ -614,7 +619,7 @@ export async function input({
 		stdin.off('data', onData);
 		stdin.off('end', onEnd);
 		stdin.off('close', onEnd);
-		stdin.off('error', reject);
+		releaseInputErrorHandler(stdin, reject);
 		stdin.pause();
 		if (stdin.isRaw !== wasRaw) stdin.setRawMode(wasRaw);
 	}

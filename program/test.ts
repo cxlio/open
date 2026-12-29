@@ -199,6 +199,57 @@ export default spec('program', s => {
 		});
 	}
 
+	for (const mode of ['pipe', 'tty', 'masked']) {
+		for (const schedule of ['microtask', 'immediate']) {
+			s.test(`input error after answer: ${mode} (${schedule})`, async a => {
+				const url = new URL('./index.js', import.meta.url).href;
+				const script = `
+					import assert from 'node:assert/strict';
+					import { PassThrough } from 'node:stream';
+					import { input } from ${JSON.stringify(url)};
+					const stdin = Object.assign(new PassThrough(), {
+						isTTY: ${mode !== 'pipe'},
+						isRaw: false,
+						setRawMode(enabled) { this.isRaw = enabled; },
+					});
+					Object.defineProperty(process, 'stdin', { value: stdin });
+					process.stdout.isTTY = true;
+					const counts = () => ['data', 'end', 'error', 'close'].map(
+						event => stdin.listenerCount(event)
+					);
+					const before = counts();
+					const ask = () => input({ prompt: '', mask: ${mode === 'masked'} });
+					const failure = new Error('stream failure');
+					async function run() {
+						const result = ask();
+						stdin.write('Alice\\nBob\\npartial');
+						stdin.destroy(failure);
+						assert.equal(await result, 'Alice');
+						if (!stdin.isTTY) {
+							assert.equal(await ask(), 'Bob');
+							await assert.rejects(ask(), e => e === failure);
+						}
+						await new Promise(resolve => setImmediate(resolve));
+						assert.deepEqual(counts(), before);
+						assert.equal(stdin.isRaw, false);
+						assert.ok(stdin.isPaused());
+					}
+					if (${schedule === 'immediate'}) {
+						await new Promise((resolve, reject) =>
+							setImmediate(() => run().then(resolve, reject))
+						);
+					} else await run();
+				`;
+				const { stderr } = await promisify(childProcess.execFile)(
+					process.execPath,
+					['--input-type=module', '-e', script],
+					{ timeout: 3000 },
+				);
+				a.equal(stderr, '');
+			});
+		}
+	}
+
 	for (const mode of ['empty', 'partial', 'closed', 'buffered', 'error', 'end']) {
 		s.test('piped input interruption: ' + mode, async a => {
 			const url = new URL('./index.js', import.meta.url).href;

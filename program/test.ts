@@ -436,10 +436,11 @@ export default spec('program', s => {
 		});
 	}
 
-	for (const mode of ['batch', 'later', 'eof', 'short', 'error', 'close']) {
+	for (const mode of ['batch', 'later', 'eof', 'short', 'error', 'close', 'sync', 'microtask', 'answered', 'encoded', 'paused', 'prebuffered']) {
 		s.test('overlapping piped input: ' + mode, async a => {
 			const url = new URL('./index.js', import.meta.url).href;
-			const count = ['batch', 'later', 'eof'].includes(mode) ? 2 : 3;
+			const handoff = ['sync', 'microtask', 'answered', 'encoded', 'paused', 'prebuffered'].includes(mode);
+			const count = ['batch', 'later', 'eof', 'answered', 'encoded'].includes(mode) ? 2 : handoff ? 4 : 3;
 			const script = `
 				import assert from 'node:assert/strict';
 				import { PassThrough } from 'node:stream';
@@ -447,19 +448,35 @@ export default spec('program', s => {
 				import { input } from ${JSON.stringify(url)};
 				const mode = ${JSON.stringify(mode)};
 				const stdin = new PassThrough();
+				if (mode === 'encoded') stdin.setEncoding('utf8');
 				Object.defineProperty(process, 'stdin', { value: stdin });
 				const counts = () => ['data', 'end', 'error', 'close'].map(
 					event => stdin.listenerCount(event)
 				);
 				const before = counts();
 				const timer = setTimeout(() => assert.fail('input did not settle'), 1000);
+				if (mode === 'prebuffered') stdin.write('alpha\\npartial');
 				const pending = Array.from({ length: ${count} }, (_, i) =>
 					input({ prompt: String(i) }).catch(error => error)
 				);
 				const failure = new Error('stream failure');
 				if (mode === 'batch') stdin.write('alpha\\nbeta\\n');
 				else if (mode === 'short') stdin.end('alpha\\nbeta\\n');
-				else if (mode === 'error' || mode === 'close') {
+				else if (mode === 'prebuffered') stdin.emit('error', failure);
+				else if (mode === 'paused') {
+					stdin.write('alpha\\n');
+					queueMicrotask(() => {
+						assert.ok(stdin.isPaused());
+						stdin.write('beta\\npartial');
+						stdin.emit('error', failure);
+					});
+				} else if (${handoff}) {
+					stdin.write(mode === 'answered' ? 'alpha\\nbeta\\rpartial' : 'alpha\\nbeta\\npartial');
+					stdin.write(Buffer.from([0xe2]));
+					const fail = () => stdin.emit('error', failure);
+					if (mode === 'sync') fail();
+					else queueMicrotask(fail);
+				} else if (mode === 'error' || mode === 'close') {
 					stdin.write('alpha\\npartial');
 					stdin.destroy(mode === 'error' ? failure : undefined);
 				} else {
@@ -471,10 +488,20 @@ export default spec('program', s => {
 				}
 				const results = await Promise.all(pending);
 				assert.equal(results.shift(), 'alpha');
-				if (['batch', 'later', 'short'].includes(mode)) assert.equal(results.shift(), 'beta');
+				if (mode !== 'prebuffered' && (${handoff} || ['batch', 'later', 'short'].includes(mode)))
+					assert.equal(results.shift(), 'beta');
 				for (const error of results) {
-					if (mode === 'error') assert.equal(error, failure);
+					if (${handoff} || mode === 'error') assert.equal(error, failure);
 					else assert.equal(error.message, mode === 'close' ? 'Input closed' : 'End of input');
+				}
+				if (${handoff}) {
+					assert.deepEqual(counts(), before);
+					assert.ok(stdin.isPaused());
+					const retry = input({ prompt: '' });
+					const fresh = mode === 'answered' ? '' : 'fresh';
+					stdin.write(fresh + '\\n');
+					assert.equal(await retry, fresh);
+					if (mode === 'encoded') assert.equal(stdin.readableEncoding, 'utf8');
 				}
 				clearTimeout(timer);
 				await setImmediate();
@@ -487,7 +514,7 @@ export default spec('program', s => {
 				{ timeout: 3000 },
 			);
 			a.equal(stderr, '');
-			a.equal(stdout, '012'.slice(0, count));
+			a.equal(stdout, '0123'.slice(0, count));
 		});
 	}
 

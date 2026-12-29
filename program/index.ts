@@ -457,6 +457,7 @@ const pipedInputs = new WeakMap<
 >();
 
 interface InputQueue {
+	readingPipe?: boolean;
 	tail?: Promise<string>;
 	failure?: Error;
 	onError: (error: Error) => void;
@@ -467,14 +468,30 @@ const pendingInputs = new WeakMap<NodeJS.ReadStream, InputQueue>();
 async function queueInput(stdin: NodeJS.ReadStream, prompt: string, mask?: boolean) {
 	const queue: InputQueue = pendingInputs.get(stdin) ?? {
 		onError: error => {
-			queue.failure ??= error;
+			if (queue.failure) return;
+			queue.failure = error;
+			const state = pipedInputs.get(stdin);
+			if (state) {
+				stdin.pause();
+				if (stdin.readableLength) {
+					const buffered: Buffer | string | null = stdin.read(stdin.readableLength);
+					if (buffered && !queue.readingPipe)
+						state.rest += typeof buffered === 'string' ? buffered : state.decoder.write(buffered);
+				}
+				const end = Math.max(state.rest.lastIndexOf('\n'), state.rest.lastIndexOf('\r'));
+				state.rest = state.rest.slice(0, end + 1);
+				if (state.rest.endsWith('\r')) state.rest += '\n';
+				if (!state.rest) state.afterCR = false;
+				state.decoder = new StringDecoder();
+				if (stdin.readableEncoding) stdin.setEncoding(stdin.readableEncoding);
+			}
 		},
 	};
 	const checkFailure = () => {
 		if (queue.failure) throw queue.failure;
 	};
 	const read = async () => {
-		if (!stdin.isTTY) return readPipedLine(stdin);
+		if (!stdin.isTTY) return readPipedLine(stdin, queue);
 		checkFailure();
 		process.stdout.write(prompt);
 		checkFailure();
@@ -485,7 +502,7 @@ async function queueInput(stdin: NodeJS.ReadStream, prompt: string, mask?: boole
 	queue.tail = current;
 	if (!previous) {
 		pendingInputs.set(stdin, queue);
-		if (stdin.isTTY) stdin.on('error', queue.onError);
+		stdin.on('error', queue.onError);
 	}
 	resolve(previous ? previous.then(read) : read());
 	let failed = true;
@@ -502,7 +519,7 @@ async function queueInput(stdin: NodeJS.ReadStream, prompt: string, mask?: boole
 	}
 }
 
-async function readPipedLine(stdin: NodeJS.ReadStream) {
+async function readPipedLine(stdin: NodeJS.ReadStream, queue: InputQueue) {
 	const state = pipedInputs.get(stdin) ?? {
 		decoder: new StringDecoder(),
 		rest: '',
@@ -556,13 +573,15 @@ async function readPipedLine(stdin: NodeJS.ReadStream) {
 	state.rest = '';
 	if (onData(rest)) return promise;
 	try {
-		if (stdin.errored) onError(stdin.errored);
+		if (queue.failure) onError(queue.failure);
+		else if (stdin.errored) onError(stdin.errored);
 		else if (stdin.readableEnded) onEnd();
 		else if (stdin.closed) onClose();
 		else {
 			stdin.once('error', onError);
 			stdin.once('end', onEnd);
 			stdin.once('close', onClose);
+			queue.readingPipe = true;
 			stdin.on('data', onData);
 			stdin.resume();
 		}
@@ -570,6 +589,7 @@ async function readPipedLine(stdin: NodeJS.ReadStream) {
 	} finally {
 		stdin.pause();
 		stdin.off('data', onData);
+		queue.readingPipe = false;
 		stdin.off('end', onEnd);
 		stdin.off('close', onClose);
 		releaseInputErrorHandler(stdin, onError);

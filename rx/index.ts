@@ -1433,6 +1433,23 @@ export function distinctUntilChanged<T>(): Operator<T, T> {
 	});
 }
 
+function connectReplaySource<T>(source: Observable<T>, subject: ReplaySubject<T>) {
+	source.subscribe({
+		signal: subject.signal,
+		next(value) {
+			try {
+				subject.next(value);
+			} catch (error) {
+				setTimeout(() => {
+					throw error;
+				});
+			}
+		},
+		error: error => subject.error(error),
+		complete: () => subject.complete(),
+	});
+}
+
 /**
  * The `shareLatest` operator multicasts the latest value from the source Observable to all current and future subscribers.
  * - It uses a `ReplaySubject` with a buffer size of 1 to cache and share the latest emission.
@@ -1447,20 +1464,7 @@ export function shareLatest<T>(): Operator<T, T> {
 			subject.subscribe(subs);
 			if (!ready) {
 				ready = true;
-				source.subscribe({
-					signal: subject.signal,
-					next(value) {
-						try {
-							subject.next(value);
-						} catch (error) {
-							setTimeout(() => {
-								throw error;
-							});
-						}
-					},
-					error: error => subject.error(error),
-					complete: () => subject.complete(),
-				});
+				connectReplaySource(source, subject);
 			}
 		});
 	};
@@ -1489,20 +1493,7 @@ export function shareReplay<T>(bufferSize?: number): Operator<T, T> {
 				connected = true;
 				if (subject.signal.closed) subject.signal = new Signal();
 				try {
-					source.subscribe({
-						signal: subject.signal,
-						next(value) {
-							try {
-								subject.next(value);
-							} catch (error) {
-								setTimeout(() => {
-									throw error;
-								});
-							}
-						},
-						error: error => subject.error(error),
-						complete: () => subject.complete(),
-					});
+					connectReplaySource(source, subject);
 				} catch (error) {
 					if (!replayFailure) throw error;
 				}

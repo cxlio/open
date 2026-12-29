@@ -50,7 +50,12 @@ function captureOutput(
 	});
 }
 
-function maskedInput(chunks: string[], interrupt?: 'end' | 'close' | 'error', raw = false) {
+function maskedInput(
+	chunks: (string | number[])[],
+	interrupt?: 'end' | 'close' | 'error',
+	raw = false,
+	encoding: 'utf8' | null = null,
+) {
 	const url = new URL('./index.js', import.meta.url).href;
 	const script = `
 		import { PassThrough } from 'node:stream';
@@ -61,8 +66,9 @@ function maskedInput(chunks: string[], interrupt?: 'end' | 'close' | 'error', ra
 			setRawMode(enabled) { this.isRaw = enabled; },
 		});
 		Object.defineProperty(process, 'stdin', { value: stdin });
+		if (${JSON.stringify(encoding)}) stdin.setEncoding('utf8');
 		const result = input({ prompt: 'Password: ', mask: true });
-		for (const chunk of ${JSON.stringify(chunks)}) stdin.write(chunk);
+		for (const chunk of ${JSON.stringify(chunks)}) stdin.write(Buffer.from(chunk));
 		const interrupt = ${JSON.stringify(interrupt)};
 		const failure = new Error('Stream failure');
 		const timer = setTimeout(() => process.exit(1), 1000);
@@ -76,12 +82,21 @@ function maskedInput(chunks: string[], interrupt?: 'end' | 'close' | 'error', ra
 		clearTimeout(timer);
 		console.log(JSON.stringify({
 			...outcome,
+			encoding: stdin.readableEncoding,
 			raw: stdin.isRaw,
 			paused: stdin.isPaused(),
 			listeners: ['data', 'end', 'close', 'error'].reduce(
 				(sum, event) => sum + stdin.listenerCount(event), 0,
 			),
 		}));
+		if (!interrupt && !${JSON.stringify(encoding)}) {
+			const next = new Promise(resolve => stdin.once('data', resolve));
+			stdin.resume();
+			stdin.write(Buffer.from('ff41', 'hex'));
+			const chunk = await next;
+			if (!Buffer.isBuffer(chunk) || chunk.toString('hex') !== 'ff41')
+				throw new Error('Expected unmodified stdin bytes');
+		}
 	`;
 	return childProcess.spawnSync(process.execPath, ['--input-type=module', '-e', script], {
 		encoding: 'utf8',
@@ -348,6 +363,7 @@ export default spec('program', s => {
 			a.equal(status, 0);
 			const expected = {
 				value,
+				encoding: null,
 				raw: false,
 				paused: true,
 				listeners: 0,
@@ -369,12 +385,30 @@ export default spec('program', s => {
 			a.equal(status, 0);
 			const expected = {
 				error: interrupt === 'error' ? 'original' : 'End of input',
+				encoding: null,
 				raw,
 				paused: true,
 				listeners: 0,
 			};
 			a.equal(stdout, `Password: ${JSON.stringify(expected)}\n`);
 		});
+	}
+
+	for (const encoding of [null, 'utf8'] as const) {
+		for (const interrupt of [undefined, 'end', 'close', 'error'] as const) {
+			s.test(`masked input preserves ${encoding} on ${interrupt ?? 'submit'}`, a => {
+				const chunks = [[0xf0, 0x9f], [0x98, 0x80], '\b', [0xf0, 0x9f], [0x98, 0x81]];
+				if (!interrupt) chunks.push('\r');
+				const { status, stdout, stderr } = maskedInput(chunks, interrupt, false, encoding);
+				a.equal(stderr, '');
+				a.equal(status, 0);
+				const outcome = interrupt
+					? { error: interrupt === 'error' ? 'original' : 'End of input' }
+					: { value: '😁' };
+				const expected = { ...outcome, encoding, raw: false, paused: true, listeners: 0 };
+				a.equal(stdout, `Password: ${interrupt ? '' : '\n'}${JSON.stringify(expected)}\n`);
+			});
+		}
 	}
 
 	s.test('masked input cancels on pasted Ctrl+C before Enter', a => {

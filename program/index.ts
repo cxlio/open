@@ -587,8 +587,9 @@ export async function input({
 	const { promise, resolve, reject } = Promise.withResolvers<string>();
 	const value: string[] = [];
 	const onEnd = () => reject(new Error('End of input'));
-	const onData = (chunk: string) => {
-		for (const ch of chunk) {
+	const decoder = new StringDecoder('utf8');
+	const onData = (chunk: string | Buffer) => {
+		for (const ch of typeof chunk === 'string' ? chunk : decoder.write(chunk)) {
 			if (ch === '\r' || ch === '\n') {
 				stdin.off('data', onData);
 				resolve(value.join(''));
@@ -605,7 +606,6 @@ export async function input({
 		if (stdin.readableEnded || stdin.closed) onEnd();
 		else {
 			stdin.setRawMode(true);
-			stdin.setEncoding('utf8');
 			stdin.once('end', onEnd);
 			stdin.once('close', onEnd);
 			stdin.once('error', reject);

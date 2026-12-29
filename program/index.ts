@@ -708,9 +708,13 @@ async function readTTYLine(
 		});
 		const { promise, resolve, reject } = Promise.withResolvers<string>();
 		const onClose = () => reject(new Error('End of input'));
+		const onLine = (line: string) => {
+			resolve(line);
+			rl.close();
+		};
 		try {
 			checkFailure();
-			rl.once('line', resolve);
+			rl.once('line', onLine);
 			rl.once('close', onClose);
 			rl.once('error', reject);
 			stdin.once('error', reject);
@@ -720,7 +724,7 @@ async function readTTYLine(
 			stdin.pipe(stream);
 			return await promise;
 		} finally {
-			rl.off('line', resolve);
+			rl.off('line', onLine);
 			rl.off('close', onClose);
 			rl.off('error', reject);
 			stdin.unpipe(stream);

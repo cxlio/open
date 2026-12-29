@@ -284,6 +284,9 @@ export default spec('program', s => {
 	for (const [firstMask, secondMask, mode, encoding] of [
 		[true, false, 'lines'],
 		[false, true, 'lines'],
+		[false, true, 'pasteCR'],
+		[false, true, 'pasteLF'],
+		[false, true, 'pasteCRLF'],
 		[true, true, 'lines'],
 		[true, true, 'lines', 'base64'],
 		[true, true, 'retry', 'utf16le'],
@@ -340,10 +343,11 @@ export default spec('program', s => {
 				if (mode === 'failfast') calls.push(next());
 				const both = Promise.allSettled(calls);
 				assert.equal(output, 'One:');
-				if (mode === 'lines' || mode === 'reentrant') {
+				const separator = { pasteCR: '\\r', pasteLF: '\\n', pasteCRLF: '\\r\\n' }[mode];
+				if (mode === 'lines' || mode === 'reentrant' || separator) {
 					let settled = false;
 					second.then(() => settled = true);
-					stdin.write('alpha\\r');
+					stdin.write(separator ? 'alpha' + separator + 'SAMPLE\\r' : 'alpha\\r');
 					assert.equal(await first, 'alpha');
 					await setImmediate();
 					assert.equal(settled, false);

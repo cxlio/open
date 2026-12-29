@@ -354,6 +354,9 @@ export default spec('program', s => {
 		[['exam😀', '\u007f', 'ple', '\r'], 'example'],
 		[['examx\bple\r'], 'example'],
 		[['A😀', '\b', 'B\r'], 'AB'],
+		[['wrong\u0015right\r'], 'right'],
+		[['A😀', '\u0015', '\n'], ''],
+		[['\u0015\u0015text\r'], 'text'],
 		[['\b\r'], ''],
 		[['\n'], ''],
 	] satisfies [string[], string][]) {

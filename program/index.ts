@@ -596,6 +596,7 @@ export async function input({
 				return;
 			}
 			if (ch === '\u0003') process.exit(130);
+			else if (ch === '\u0015') value.length = 0;
 			else if (ch === '\b' || ch === '\u007f') value.pop();
 			else value.push(ch);
 		}

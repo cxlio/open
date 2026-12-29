@@ -54,7 +54,8 @@ function maskedInput(
 	chunks: (string | number[])[],
 	interrupt?: 'end' | 'close' | 'error',
 	raw = false,
-	encoding: 'utf8' | null = null,
+	encoding: BufferEncoding | null = null,
+	buffered: number[] = [],
 ) {
 	const url = new URL('./index.js', import.meta.url).href;
 	const script = `
@@ -66,7 +67,10 @@ function maskedInput(
 			setRawMode(enabled) { this.isRaw = enabled; },
 		});
 		Object.defineProperty(process, 'stdin', { value: stdin });
-		if (${JSON.stringify(encoding)}) stdin.setEncoding('utf8');
+		const encoding = ${JSON.stringify(encoding)};
+		if (encoding) stdin.setEncoding(encoding);
+		const buffered = Buffer.from(${JSON.stringify(buffered)});
+		if (buffered.length) stdin.write(buffered);
 		const result = input({ prompt: 'Password: ', mask: true });
 		for (const chunk of ${JSON.stringify(chunks)}) stdin.write(Buffer.from(chunk));
 		const interrupt = ${JSON.stringify(interrupt)};
@@ -89,7 +93,7 @@ function maskedInput(
 				(sum, event) => sum + stdin.listenerCount(event), 0,
 			),
 		}));
-		if (!interrupt && !${JSON.stringify(encoding)}) {
+		if (!interrupt && !encoding) {
 			const next = new Promise(resolve => stdin.once('data', resolve));
 			stdin.resume();
 			stdin.write(Buffer.from('ff41', 'hex'));
@@ -214,10 +218,12 @@ export default spec('program', s => {
 		});
 	}
 
-	for (const [firstMask, secondMask, mode] of [
+	for (const [firstMask, secondMask, mode, encoding] of [
 		[true, false, 'lines'],
 		[false, true, 'lines'],
 		[true, true, 'lines'],
+		[true, true, 'lines', 'base64'],
+		[true, true, 'retry', 'utf16le'],
 		[false, false, 'lines'],
 		[false, true, 'end'],
 		[true, false, 'close'],
@@ -231,7 +237,7 @@ export default spec('program', s => {
 		[true, false, 'raw'],
 		[true, false, 'failfast'],
 	] as const) {
-		s.test(`overlapping TTY input: ${firstMask}/${secondMask} ${mode}`, async a => {
+		s.test(`overlapping TTY input: ${firstMask}/${secondMask} ${[mode, encoding].filter(Boolean).join(' ')}`, async a => {
 			const url = new URL('./index.js', import.meta.url).href;
 			const script = `
 				import assert from 'node:assert/strict';
@@ -252,6 +258,8 @@ export default spec('program', s => {
 				let output = '';
 				const failure = new Error('stream failure');
 				let second;
+				const encoding = ${JSON.stringify(encoding ?? null)};
+				if (encoding) stdin.setEncoding(encoding);
 				const next = () => input({ prompt: 'Two:', mask: ${secondMask} });
 				process.stdout.write = chunk => {
 					output += chunk;
@@ -307,11 +315,13 @@ export default spec('program', s => {
 						else assert.equal(result.reason, failure);
 					}
 					if (mode === 'retry' || mode === 'handoff') {
-						const retry = input({ prompt: 'Retry:' });
+						assert.equal(stdin.readableEncoding, encoding);
+						const retry = input({ prompt: 'Retry:', mask: !!encoding });
 						stdin.write('ok\\r');
 						assert.equal(await retry, 'ok');
 					}
 				}
+				assert.equal(stdin.readableEncoding, encoding);
 				assert.equal(stdin.isRaw, ${secondMask});
 				assert.ok(stdin.isPaused());
 				assert.deepEqual(counts(), baseline);
@@ -609,7 +619,7 @@ export default spec('program', s => {
 		});
 	}
 
-	for (const encoding of [null, 'utf8'] as const) {
+	for (const encoding of [null, 'utf8', 'latin1', 'hex', 'ascii', 'utf16le', 'base64', 'base64url'] as const) {
 		for (const interrupt of [undefined, 'end', 'close', 'error'] as const) {
 			s.test(`masked input preserves ${encoding} on ${interrupt ?? 'submit'}`, a => {
 				const chunks = [[0xf0, 0x9f], [0x98, 0x80], '\b', [0xf0, 0x9f], [0x98, 0x81]];
@@ -624,6 +634,23 @@ export default spec('program', s => {
 				a.equal(stdout, `Password: ${interrupt ? '' : '\n'}${JSON.stringify(expected)}\n`);
 			});
 		}
+	}
+
+	for (const encoding of ['hex', 'latin1', 'utf16le', 'base64', 'base64url', 'ascii'] as const) {
+		[false, true].forEach(complete => {
+			s.test(`masked ${encoding} buffered input complete=${complete}`, a => {
+				const value = encoding === 'ascii' ? 'cafe' : 'café!';
+				const bytes = Buffer.from(value + '\r');
+				const split = complete ? bytes.length : 4;
+				const chunks = complete ? [] : [[...bytes.subarray(split)]];
+				const buffered = [...bytes.subarray(0, split)];
+				const { status, stdout, stderr } = maskedInput(chunks, undefined, true, encoding, buffered);
+				a.equal(stderr, '');
+				a.equal(status, 0);
+				const expected = { value, encoding, raw: true, paused: true, listeners: 0 };
+				a.equal(stdout, `Password: \n${JSON.stringify(expected)}\n`);
+			});
+		});
 	}
 
 	s.test('masked input cancels on pasted Ctrl+C before Enter', a => {

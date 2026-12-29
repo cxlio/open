@@ -598,6 +598,25 @@ const ignoredMaskedSequences = [
 	'\u001b[200~', '\u001b[201~',
 ];
 
+function takeEncodedInput(
+	stdin: NodeJS.ReadStream & {
+		_readableState?: {
+			decoder: { lastNeed: number; lastTotal: number; lastChar: Buffer };
+		};
+	},
+	encoding: BufferEncoding,
+) {
+	stdin.pause();
+	const text: string = stdin.read() ?? '';
+	const bytes = Buffer.from(text, encoding);
+	const decoder = stdin._readableState?.decoder;
+	if (!decoder) return bytes;
+	const { lastNeed, lastTotal, lastChar } = decoder;
+	return lastNeed
+		? Buffer.concat([bytes, lastChar.subarray(0, lastTotal - lastNeed)])
+		: bytes;
+}
+
 async function readTTYLine(
 	stdin: NodeJS.ReadStream,
 	checkFailure: () => void,
@@ -649,8 +668,13 @@ async function readTTYLine(
 	const value: string[] = [];
 	const onEnd = () => reject(new Error('End of input'));
 	const decoder = new StringDecoder('utf8');
+	const encoding = stdin.readableEncoding;
+	const switchEncoding = encoding && !['utf8', 'hex', 'latin1'].includes(encoding);
+	const byteEncoding = switchEncoding ? 'latin1' : encoding;
 	let prefix = '';
 	const onData = (chunk: string | Buffer) => {
+		if (typeof chunk === 'string' && byteEncoding && byteEncoding !== 'utf8')
+			chunk = Buffer.from(chunk, byteEncoding);
 		for (const ch of typeof chunk === 'string' ? chunk : decoder.write(chunk)) {
 			if (prefix) {
 				const candidate = prefix + ch;
@@ -695,7 +719,10 @@ async function readTTYLine(
 			stdin.once('end', onEnd);
 			stdin.once('close', onEnd);
 			stdin.once('error', reject);
+			const buffered = switchEncoding ? takeEncodedInput(stdin, encoding) : undefined;
+			if (switchEncoding) stdin.setEncoding('latin1');
 			stdin.on('data', onData);
+			if (buffered) onData(buffered);
 			stdin.resume();
 		}
 		const answer = await promise;
@@ -707,6 +734,7 @@ async function readTTYLine(
 		stdin.off('close', onEnd);
 		releaseInputErrorHandler(stdin, reject);
 		stdin.pause();
+		if (switchEncoding && stdin.readableEncoding !== encoding) stdin.setEncoding(encoding);
 		if (stdin.isRaw !== wasRaw) stdin.setRawMode(wasRaw);
 	}
 }

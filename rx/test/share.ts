@@ -31,8 +31,78 @@ export default spec('share', it => {
 		a.equal(subscriptionCount, 0);
 		const subscriptions = [source.subscribe(), source.subscribe()];
 		a.equal(subscriptionCount, 1);
-		subscriptions.forEach(s => s.unsubscribe());
+		subscriptions[0]?.unsubscribe();
+		a.equal(subscriptionCount, 1);
+		subscriptions[1]?.unsubscribe();
 		a.equal(subscriptionCount, 0);
+	});
+
+	it.should('keep healthy listeners connected when a live listener throws', a => {
+		const timers = globalThis as typeof globalThis & {
+			setTimeout: (fn: () => void) => number;
+		};
+		const reports: (() => void)[] = [];
+		a.mock(timers, 'setTimeout', fn => reports.push(fn));
+		const failure = new Error('listener');
+		const runs: Subscriber<number>[] = [];
+		let releases = 0;
+		let calls = 0;
+		const shared = new Observable<number>(s => {
+			runs.push(s);
+			s.signal.subscribe(() => releases++);
+		}).pipe(share());
+		const events: string[] = [];
+		const listen = (id: string) =>
+			shared.subscribe({
+				next: v => events.push(id + v),
+				error: () => events.push(id + 'error'),
+				complete: () => events.push(id + 'done'),
+			});
+
+		shared.subscribe(() => {
+			calls++;
+			throw failure;
+		});
+		listen('a');
+		runs[0]?.next(1);
+		listen('b');
+		runs[0]?.next(2);
+		a.equal(releases, 0);
+		runs[0]?.complete();
+
+		a.equal(events.join(), 'a1,a2,b2,adone,bdone');
+		a.equal(runs.length, 1);
+		a.equal(releases, 1);
+		a.equal(calls, 1);
+		a.equal(reports.length, 1);
+		let reported: unknown;
+		try {
+			reports[0]?.();
+		} catch (error) {
+			reported = error;
+		}
+		a.equal(reported, failure);
+	});
+
+	it.should('forward the original source error once to each listener', a => {
+		const failure = new Error('source');
+		let source: Subscriber<number> | undefined;
+		const shared = new Observable<number>(s => {
+			source = s;
+		}).pipe(share());
+		const events: string[] = [];
+		for (const id of ['a', 'b'])
+			shared.subscribe({
+				error: error => {
+					a.equal(error, failure);
+					events.push(id);
+				},
+				complete: () => events.push('done'),
+			});
+
+		source?.next(1);
+		source?.error(failure);
+		a.equal(events.join(), 'a,b');
 	});
 
 	it.should(

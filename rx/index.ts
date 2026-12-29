@@ -1433,7 +1433,7 @@ export function distinctUntilChanged<T>(): Operator<T, T> {
 	});
 }
 
-function connectReplaySource<T>(source: Observable<T>, subject: ReplaySubject<T>) {
+function connectSharedSource<T>(source: Observable<T>, subject: Subject<T>) {
 	source.subscribe({
 		signal: subject.signal,
 		next(value) {
@@ -1464,7 +1464,7 @@ export function shareLatest<T>(): Operator<T, T> {
 			subject.subscribe(subs);
 			if (!ready) {
 				ready = true;
-				connectReplaySource(source, subject);
+				connectSharedSource(source, subject);
 			}
 		});
 	};
@@ -1493,7 +1493,7 @@ export function shareReplay<T>(bufferSize?: number): Operator<T, T> {
 				connected = true;
 				if (subject.signal.closed) subject.signal = new Signal();
 				try {
-					connectReplaySource(source, subject);
+					connectSharedSource(source, subject);
 				} catch (error) {
 					if (!replayFailure) throw error;
 				}
@@ -1508,11 +1508,11 @@ export function shareReplay<T>(bufferSize?: number): Operator<T, T> {
  */
 export function share<T>(): Operator<T, T> {
 	return (source: Observable<T>) => {
-		let current: { subject: Reference<T>; count: number } | undefined;
+		let current: { subject: Subject<T>; count: number } | undefined;
 
 		return observable<T>(subs => {
 			if (!current || current.subject.closed)
-				current = { subject: ref<T>(), count: 0 };
+				current = { subject: new Subject<T>(), count: 0 };
 
 			const connection = current;
 			const first = connection.count++ === 0;
@@ -1523,7 +1523,7 @@ export function share<T>(): Operator<T, T> {
 				}
 			});
 			connection.subject.subscribe(subs);
-			if (first) source.subscribe(connection.subject);
+			if (first) connectSharedSource(source, connection.subject);
 		});
 	};
 }

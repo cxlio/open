@@ -136,6 +136,55 @@ export default spec('program', s => {
 		});
 	}
 
+	for (const mode of ['empty', 'partial', 'closed', 'line', 'error', 'redirected', 'retry']) {
+		s.test('unmasked TTY input: ' + mode, async a => {
+			const url = new URL('./index.js', import.meta.url).href;
+			const script = `
+				import assert from 'node:assert/strict';
+				import { once } from 'node:events';
+				import { PassThrough } from 'node:stream';
+				import { input } from ${JSON.stringify(url)};
+				const mode = ${JSON.stringify(mode)};
+				const stdin = Object.assign(new PassThrough(), {
+					isTTY: true,
+					isRaw: false,
+					setRawMode(enabled) { this.isRaw = enabled; },
+				});
+				Object.defineProperty(process, 'stdin', { value: stdin });
+				process.stdout.isTTY = mode !== 'redirected';
+				if (mode === 'closed') {
+					const closed = once(stdin, 'close');
+					stdin.destroy();
+					await closed;
+				}
+				const failure = new Error('stream failure');
+				const timer = setTimeout(() => assert.fail('input did not settle'), 1000);
+				if (mode === 'retry') {
+					const first = input({ prompt: 'Name: ' });
+					stdin.write('Bob\\n');
+					assert.equal(await first, 'Bob');
+				}
+				const result = input({ prompt: 'Name: ' });
+				if (mode === 'line') stdin.write('Alice\\n');
+				if (mode === 'partial' || mode === 'redirected') stdin.write('partial');
+				stdin.destroy(mode === 'error' ? failure : undefined);
+				if (mode === 'line') assert.equal(await result, 'Alice');
+				else if (mode === 'error') await assert.rejects(result, e => e === failure);
+				else await assert.rejects(result, { message: 'End of input' });
+				clearTimeout(timer);
+				assert.equal(stdin.isRaw, false);
+				for (const event of ['data', 'close', 'error'])
+					assert.equal(stdin.listenerCount(event), 0, event);
+			`;
+			const { stderr } = await promisify(childProcess.execFile)(
+				process.execPath,
+				['--input-type=module', '-e', script],
+				{ timeout: 3000 },
+			);
+			a.equal(stderr, '');
+		});
+	}
+
 	for (const mode of ['empty', 'partial', 'closed', 'buffered', 'error', 'end']) {
 		s.test('piped input interruption: ' + mode, async a => {
 			const url = new URL('./index.js', import.meta.url).href;

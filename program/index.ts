@@ -1,6 +1,7 @@
 import { readFile, mkdir } from 'fs/promises';
 import { join } from 'path';
 import { spawn, type SpawnOptions } from 'child_process';
+import { PassThrough } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import * as readline from 'node:readline';
 import { inspect } from 'util';
@@ -533,12 +534,22 @@ export async function input({
 }) {
 	process.stdout.write(prompt);
 
+	const stdin = process.stdin;
 	if (!mask) {
-		if (!process.stdin.isTTY) return pipedInput(process.stdin);
+		if (!stdin.isTTY) return pipedInput(stdin);
+		if (stdin.errored) throw stdin.errored;
+		if (stdin.closed || stdin.readableEnded) throw new Error('End of input');
+
+		class PromptStream extends PassThrough {
+			setRawMode(enabled: boolean) {
+				return stdin.setRawMode(enabled);
+			}
+		}
+		const stream = new PromptStream();
 		const rl = readline.createInterface({
 			terminal: Boolean(process.stdout.isTTY),
 			prompt: '',
-			input: process.stdin,
+			input: stream,
 			output: process.stdout,
 		});
 		const { promise, resolve, reject } = Promise.withResolvers<string>();
@@ -547,17 +558,23 @@ export async function input({
 			rl.once('line', resolve);
 			rl.once('close', onClose);
 			rl.once('error', reject);
-			if (process.stdin.readableEnded) onClose();
+			stdin.once('error', reject);
+			stdin.once('close', onClose);
+			stdin.pipe(stream);
 			return await promise;
 		} finally {
 			rl.off('line', resolve);
 			rl.off('close', onClose);
 			rl.off('error', reject);
+			stdin.unpipe(stream);
+			stdin.pause();
+			stdin.off('error', reject);
+			stdin.off('close', onClose);
 			rl.close();
+			stream.destroy();
 		}
 	}
 
-	const stdin = process.stdin;
 	if (!stdin.isTTY) throw new Error('Masked input requires a TTY');
 
 	const wasRaw = stdin.isRaw;

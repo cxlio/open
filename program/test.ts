@@ -106,7 +106,7 @@ export default spec('program', s => {
 				import assert from 'node:assert/strict';
 				import { input } from ${JSON.stringify(url)};
 				if (${!!tty}) process.stdout.isTTY = true;
-				const listeners = () => ['data', 'end', 'error'].map(
+				const listeners = () => ['data', 'end', 'error', 'close'].map(
 					event => process.stdin.listeners(event)
 				);
 				const before = listeners();
@@ -133,6 +133,56 @@ export default spec('program', s => {
 				return `Name: ${JSON.stringify(result)}\n`;
 			});
 			a.equal(stdout, expected.join(''));
+		});
+	}
+
+	for (const mode of ['empty', 'partial', 'closed', 'buffered', 'error', 'end']) {
+		s.test('piped input interruption: ' + mode, async a => {
+			const url = new URL('./index.js', import.meta.url).href;
+			const script = `
+				import assert from 'node:assert/strict';
+				import { once } from 'node:events';
+				import { PassThrough } from 'node:stream';
+				import { input } from ${JSON.stringify(url)};
+				const mode = ${JSON.stringify(mode)};
+				const stdin = new PassThrough();
+				Object.defineProperty(process, 'stdin', { value: stdin });
+				const counts = () => ['data', 'end', 'error', 'close'].map(
+					event => stdin.listenerCount(event)
+				);
+				const before = counts();
+				const ask = () => input({ prompt: 'Name: ' });
+				const failure = new Error('stream failure');
+				if (mode === 'closed') {
+					const closed = once(stdin, 'close');
+					stdin.destroy();
+					await closed;
+				}
+				const timer = setTimeout(() => assert.fail('input did not settle'), 1000);
+				let result = ask();
+				if (mode === 'buffered') stdin.write('Alice\\nBob\\npartial');
+				if (mode === 'partial') stdin.write('partial');
+				if (mode === 'end') stdin.end('partial');
+				else stdin.destroy(mode === 'error' ? failure : undefined);
+				if (mode === 'buffered') {
+					assert.equal(await result, 'Alice');
+					assert.equal(await ask(), 'Bob');
+					result = ask();
+				}
+				if (mode === 'end') assert.equal(await result, 'partial');
+				else if (mode === 'error') await assert.rejects(result, e => e === failure);
+				else await assert.rejects(result, /Input closed/);
+				clearTimeout(timer);
+				assert.deepEqual(counts(), before);
+				assert.ok(stdin.isPaused());
+			`;
+			const { stdout, stderr } = await promisify(childProcess.execFile)(
+				process.execPath,
+				['--input-type=module', '-e', script],
+				{ timeout: 3000 },
+			);
+			a.equal(stderr, '');
+			a.equal(stdout, 'Name: '.repeat(mode === 'buffered' ? 3 : 1));
 		});
 	}
 

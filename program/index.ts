@@ -467,6 +467,10 @@ async function pipedInput(stdin: NodeJS.ReadStream) {
 		reject(error);
 	}
 
+	function onClose() {
+		if (!answered) onError(new Error('Input closed'));
+	}
+
 	function onEnd() {
 		if (answered) return;
 		pipedInputs.delete(stdin);
@@ -502,9 +506,11 @@ async function pipedInput(stdin: NodeJS.ReadStream) {
 	try {
 		if (stdin.errored) onError(stdin.errored);
 		else if (stdin.readableEnded) onEnd();
+		else if (stdin.closed) onClose();
 		else {
 			stdin.once('error', onError);
 			stdin.once('end', onEnd);
+			stdin.once('close', onClose);
 			stdin.on('data', onData);
 			stdin.resume();
 		}
@@ -513,6 +519,7 @@ async function pipedInput(stdin: NodeJS.ReadStream) {
 		stdin.pause();
 		stdin.off('data', onData);
 		stdin.off('end', onEnd);
+		stdin.off('close', onClose);
 		stdin.off('error', onError);
 	}
 }

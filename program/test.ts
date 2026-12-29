@@ -719,6 +719,9 @@ export default spec('program', s => {
 		[['wrong\u0015right\r'], 'right'],
 		[['A😀', '\u0015', '\n'], ''],
 		[['\u0015\u0015text\r'], 'text'],
+		[['alpha typo\u0017beta\r'], 'alpha beta'],
+		[['alpha \t世', '界😀  ', '\u0017', '\r'], 'alpha \t', true],
+		[['one two\u0017\u0017\u0017text\r'], 'text'],
 		[['\b\r'], ''],
 		[['\n'], ''],
 	] satisfies [(string | number[])[], string, boolean?][]) {

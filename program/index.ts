@@ -678,6 +678,11 @@ function ttyEncoding(stdin: NodeJS.ReadStream) {
 	};
 }
 
+function erasePreviousWord(value: string[]) {
+	while (/\s/.test(value.at(-1) ?? '')) value.pop();
+	while (/\S/.test(value.at(-1) ?? '')) value.pop();
+}
+
 async function readTTYLine(
 	stdin: NodeJS.ReadStream,
 	checkFailure: () => void,
@@ -767,6 +772,7 @@ async function readTTYLine(
 			}
 			if (ch === '\u0003') process.exit(130);
 			else if (ch === '\u0015') value.length = 0;
+			else if (ch === '\u0017') erasePreviousWord(value);
 			else if (ch === '\b' || ch === '\u007f') value.pop();
 			else value.push(ch);
 		}

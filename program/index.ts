@@ -204,6 +204,7 @@ export const DefaultParameters = {
 	config: {
 		help: 'Use JSON config file',
 		short: 'c',
+		type: 'string',
 	},
 } as const;
 

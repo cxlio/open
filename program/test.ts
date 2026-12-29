@@ -10,6 +10,7 @@ import { mock } from 'node:test';
 import { promisify } from 'node:util';
 import { spec } from '@cxl/spec';
 import {
+	DefaultParameters,
 	formatHelp,
 	getErrorCode,
 	mkdirp,
@@ -102,9 +103,16 @@ function maskedInput(
 				throw new Error('Expected unmodified stdin bytes');
 		}
 	`;
-	return childProcess.spawnSync(process.execPath, ['--input-type=module', '-e', script], {
-		encoding: 'utf8',
-		timeout: 5000,
+	return new Promise<{ status: number | string; stdout: string; stderr: string }>((resolve, reject) => {
+		childProcess.execFile(
+			process.execPath,
+			['--input-type=module', '-e', script],
+			{ timeout: 5000 },
+			(error, stdout, stderr) => {
+				if (error && typeof error.code !== 'number') return reject(error);
+				resolve({ status: error?.code ?? 0, stdout, stderr });
+			},
+		);
 	});
 }
 
@@ -729,8 +737,8 @@ export default spec('program', s => {
 		[['\b\r'], ''],
 		[['\n'], ''],
 	] satisfies [(string | number[])[], string, boolean?][]) {
-		s.test(`masked input submits ${JSON.stringify(chunks)}`, a => {
-			const { status, stdout, stderr } = maskedInput(chunks, undefined, raw);
+		s.test(`masked input submits ${JSON.stringify(chunks)}`, async a => {
+			const { status, stdout, stderr } = await maskedInput(chunks, undefined, raw);
 			a.equal(stderr, '');
 			a.equal(status, 0);
 			const expected = {
@@ -751,8 +759,8 @@ export default spec('program', s => {
 			['\u0004extra\u0003', null],
 			['secret\u0004\r', 'secret'],
 		] as const) {
-			s.test('masked Ctrl+D ' + JSON.stringify(chunk) + ' raw=' + raw, a => {
-				const { status, stdout, stderr } = maskedInput([chunk], undefined, raw);
+			s.test('masked Ctrl+D ' + JSON.stringify(chunk) + ' raw=' + raw, async a => {
+				const { status, stdout, stderr } = await maskedInput([chunk], undefined, raw);
 				a.equal(stderr, '');
 				a.equal(status, 0);
 				const outcome = value === null ? { error: 'End of input' } : { value };
@@ -776,8 +784,8 @@ export default spec('program', s => {
 		['error', 'partial', false],
 		['end', 'partial', true],
 	] as const) {
-		s.test(`masked input rejects ${interrupt} after "${partial}" (raw=${raw})`, a => {
-			const { status, stdout, stderr } = maskedInput([partial], interrupt, raw);
+		s.test(`masked input rejects ${interrupt} after "${partial}" (raw=${raw})`, async a => {
+			const { status, stdout, stderr } = await maskedInput([partial], interrupt, raw);
 			a.equal(stderr, '');
 			a.equal(status, 0);
 			const expected = {
@@ -793,10 +801,10 @@ export default spec('program', s => {
 
 	for (const encoding of [null, 'utf8', 'latin1', 'hex', 'ascii', 'utf16le', 'base64', 'base64url'] as const) {
 		for (const interrupt of [undefined, 'end', 'close', 'error'] as const) {
-			s.test(`masked input preserves ${encoding} on ${interrupt ?? 'submit'}`, a => {
+			s.test(`masked input preserves ${encoding} on ${interrupt ?? 'submit'}`, async a => {
 				const chunks = [[0xf0, 0x9f], [0x98, 0x80], '\b', [0xf0, 0x9f], [0x98, 0x81]];
 				if (!interrupt) chunks.push('\r');
-				const { status, stdout, stderr } = maskedInput(chunks, interrupt, false, encoding);
+				const { status, stdout, stderr } = await maskedInput(chunks, interrupt, false, encoding);
 				a.equal(stderr, '');
 				a.equal(status, 0);
 				const outcome = interrupt
@@ -810,13 +818,13 @@ export default spec('program', s => {
 
 	for (const encoding of ['hex', 'latin1', 'utf16le', 'base64', 'base64url', 'ascii'] as const) {
 		[false, true].forEach(complete => {
-			s.test(`masked ${encoding} buffered input complete=${complete}`, a => {
+			s.test(`masked ${encoding} buffered input complete=${complete}`, async a => {
 				const value = encoding === 'ascii' ? 'cafe' : 'café!';
 				const bytes = Buffer.from(value + '\r');
 				const split = complete ? bytes.length : 4;
 				const chunks = complete ? [] : [[...bytes.subarray(split)]];
 				const buffered = [...bytes.subarray(0, split)];
-				const { status, stdout, stderr } = maskedInput(chunks, undefined, true, encoding, buffered);
+				const { status, stdout, stderr } = await maskedInput(chunks, undefined, true, encoding, buffered);
 				a.equal(stderr, '');
 				a.equal(status, 0);
 				const expected = { value, encoding, raw: true, paused: true, listeners: 0 };
@@ -825,8 +833,8 @@ export default spec('program', s => {
 		});
 	}
 
-	s.test('masked input cancels on pasted Ctrl+C before Enter', a => {
-		const { status, stdout } = maskedInput(['exam\u0003ple\r']);
+	s.test('masked input cancels on pasted Ctrl+C before Enter', async a => {
+		const { status, stdout } = await maskedInput(['exam\u0003ple\r']);
 		a.equal(status, 130);
 		a.equal(stdout, 'Password: ');
 	});
@@ -1001,6 +1009,30 @@ export default spec('program', s => {
 			a.equal(r.startServer, 'npm run start:test --prefix ..');
 			a.ok(r);
 		});
+	});
+
+	s.test('DefaultParameters', a => {
+		for (const flag of ['--config', '-c']) {
+			const path = 'settings.json';
+			for (const argv of [[flag, path], [flag + '=' + path]]) {
+				const args = parseArgv(DefaultParameters, [...argv, 'run']);
+				const config: string | undefined = args.config;
+				a.equal(config, path);
+				a.equalValues(args.$, ['run']);
+			}
+			a.equal(parseArgv(DefaultParameters, [flag]).config, '');
+		}
+
+		const path = 'my settings.json';
+		const result = parseArgvHelp(DefaultParameters, ['-c', path, '-h'], {
+			output() {},
+		});
+		a.equal(result.args.config, path);
+		a.equal(result.args.help, true);
+		a.ok(result.help.includes('-c, --config <string>'));
+		a.equal(parseParameters(DefaultParameters, `--config "${path}"`).config, path);
+		a.equal(parseArgv(DefaultParameters, []).config, undefined);
+		a.throws(() => parseArgv(DefaultParameters, ['-c', path, '--config', path]));
 	});
 
 	s.test('parseArgv', a => {

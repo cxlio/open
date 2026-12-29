@@ -6,7 +6,7 @@ Utility module providing command-line parameter parsing, colorized console outpu
 
 ## Project Details
 
--   Branch Version: [1.1.0](https://npmjs.com/package/@cxl/program/v/1.1.0)
+-   Branch Version: [2.0.0](https://npmjs.com/package/@cxl/program/v/2.0.0)
 -   License: GPL-3.0
 -   Documentation: [Link](https://cxlio.github.io/docs/@cxl/program)
 -   Report Issues: [Github](https://github.com/cxlio/open/issues)

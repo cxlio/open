@@ -642,8 +642,23 @@ async function readTTYLine(
 	const value: string[] = [];
 	const onEnd = () => reject(new Error('End of input'));
 	const decoder = new StringDecoder('utf8');
+	let prefix = '';
 	const onData = (chunk: string | Buffer) => {
 		for (const ch of typeof chunk === 'string' ? chunk : decoder.write(chunk)) {
+			if (prefix) {
+				if (prefix.length === 1 && (ch === '[' || ch === 'O')) {
+					prefix += ch;
+					continue;
+				}
+				const arrow = prefix.length === 2 && 'ABCD'.includes(ch);
+				if (!arrow) value.push(...prefix);
+				prefix = '';
+				if (arrow) continue;
+			}
+			if (ch === '\u001b') {
+				prefix = ch;
+				continue;
+			}
 			if (ch === '\r' || ch === '\n') {
 				stdin.off('data', onData);
 				resolve(value.join(''));

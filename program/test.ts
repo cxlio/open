@@ -328,23 +328,26 @@ export default spec('program', s => {
 		a.equal(stdout, 'Name: Alice\nName: Bob\nName: 😀\n');
 	});
 
-	for (const chunks of [
-		['example\r'],
-		['example\n'],
-		['example\r\nextra'],
-		['exam', 'ple\r'],
-		['examx\u007fple\r'],
-		['examx', '\u007f', 'ple', '\r'],
-		['exam😀\u007fple\r'],
-		['exam😀', '\u007f', 'ple', '\r'],
-		['\n'],
-	]) {
+	for (const [chunks, value] of [
+		[['example\r'], 'example'],
+		[['example\n'], 'example'],
+		[['example\r\nextra'], 'example'],
+		[['exam', 'ple\r'], 'example'],
+		[['examx\u007fple\r'], 'example'],
+		[['examx', '\u007f', 'ple', '\r'], 'example'],
+		[['exam😀\u007fple\r'], 'example'],
+		[['exam😀', '\u007f', 'ple', '\r'], 'example'],
+		[['examx\bple\r'], 'example'],
+		[['A😀', '\b', 'B\r'], 'AB'],
+		[['\b\r'], ''],
+		[['\n'], ''],
+	] satisfies [string[], string][]) {
 		s.test(`masked input submits ${JSON.stringify(chunks)}`, a => {
 			const { status, stdout, stderr } = maskedInput(chunks);
 			a.equal(stderr, '');
 			a.equal(status, 0);
 			const expected = {
-				value: chunks[0] === '\n' ? '' : 'example',
+				value,
 				raw: false,
 				paused: true,
 				listeners: 0,

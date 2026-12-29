@@ -509,17 +509,19 @@ export default spec('program', s => {
 		a.equal(stdout, 'Name: Alice\nName: Bob\nName: 😀\n');
 	});
 
-	const arrows: [string[], string, boolean][] = [];
-	for (const prefix of ['[', 'O']) {
-		for (const direction of 'ABCD') {
-			const arrow = '\u001b' + prefix + direction;
-			arrows.push([['ab' + arrow + 'c\r'], 'abc', false]);
-			arrows.push([['ab', ...arrow, 'c\r'], 'abc', true]);
-		}
+	const navigationKeys: [string[], string, boolean][] = [];
+	for (const suffix of [
+		'[A', '[B', '[C', '[D', 'OA', 'OB', 'OC', 'OD',
+		'[H', '[F', 'OH', 'OF', '[3~',
+	]) {
+		const key = '\u001b' + suffix;
+		navigationKeys.push([['ab' + key + 'c\r'], 'abc', false]);
+		navigationKeys.push([['ab', ...key, 'c\r'], 'abc', true]);
 	}
 
 	for (const [chunks, value, raw = false] of [
-		...arrows,
+		...navigationKeys,
+		[['\u001b[3X\u001b[3\r'], '\u001b[3X\u001b[3'],
 		[['\u001b[200~sample\u001b[201~\r'], 'sample'],
 		[[...'\u001b[200~', 'sample', ...'\u001b[201~', '\r'], 'sample', true],
 		[['a\u001b[200~', [0xf0, 0x9f], [0x98, 0x80], '\u001b[201~b\n'], 'a😀b'],

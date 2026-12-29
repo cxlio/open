@@ -594,6 +594,7 @@ export async function input({
 const ignoredMaskedSequences = [
 	'\u001b[A', '\u001b[B', '\u001b[C', '\u001b[D',
 	'\u001bOA', '\u001bOB', '\u001bOC', '\u001bOD',
+	'\u001b[H', '\u001b[F', '\u001bOH', '\u001bOF', '\u001b[3~',
 	'\u001b[200~', '\u001b[201~',
 ];
 

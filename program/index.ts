@@ -456,6 +456,13 @@ const pipedInputs = new WeakMap<
 	{ decoder: StringDecoder; rest: string; afterCR: boolean }
 >();
 
+function pipedByteEncoding(stdin: NodeJS.ReadStream) {
+	const encoding = stdin.readableEncoding;
+	return encoding === 'hex' || encoding === 'base64' || encoding === 'base64url'
+		? encoding
+		: undefined;
+}
+
 interface InputQueue {
 	readingPipe?: boolean;
 	tail?: Promise<string>;
@@ -473,7 +480,10 @@ async function queueInput(stdin: NodeJS.ReadStream, prompt: string, mask?: boole
 			const state = pipedInputs.get(stdin);
 			if (state) {
 				stdin.pause();
-				if (stdin.readableLength) {
+				const encoding = pipedByteEncoding(stdin);
+				if (encoding) {
+					state.rest += state.decoder.write(takeEncodedInput(stdin, encoding));
+				} else if (stdin.readableLength) {
 					const buffered: Buffer | string | null = stdin.read(stdin.readableLength);
 					if (buffered && !queue.readingPipe)
 						state.rest += typeof buffered === 'string' ? buffered : state.decoder.write(buffered);
@@ -548,8 +558,14 @@ async function readPipedLine(stdin: NodeJS.ReadStream, queue: InputQueue) {
 		else reject(new Error('End of input'));
 	}
 
+	const encoding = pipedByteEncoding(stdin);
+
 	function onData(chunk: Buffer | string) {
-		let text = typeof chunk === 'string' ? chunk : state.decoder.write(chunk);
+		if (encoding && typeof chunk === 'string') chunk = Buffer.from(chunk, 'latin1');
+		return consume(typeof chunk === 'string' ? chunk : state.decoder.write(chunk));
+	}
+
+	function consume(text: string) {
 		if (answered) {
 			state.rest += text;
 			return true;
@@ -571,7 +587,7 @@ async function readPipedLine(stdin: NodeJS.ReadStream, queue: InputQueue) {
 
 	const rest = state.rest;
 	state.rest = '';
-	if (onData(rest)) return promise;
+	if (consume(rest)) return promise;
 	try {
 		if (queue.failure) onError(queue.failure);
 		else if (stdin.errored) onError(stdin.errored);
@@ -581,6 +597,11 @@ async function readPipedLine(stdin: NodeJS.ReadStream, queue: InputQueue) {
 			stdin.once('error', onError);
 			stdin.once('end', onEnd);
 			stdin.once('close', onClose);
+			if (encoding) {
+				const buffered = takeEncodedInput(stdin, encoding);
+				stdin.setEncoding('latin1');
+				if (onData(buffered)) return promise;
+			}
 			queue.readingPipe = true;
 			stdin.on('data', onData);
 			stdin.resume();
@@ -590,6 +611,7 @@ async function readPipedLine(stdin: NodeJS.ReadStream, queue: InputQueue) {
 		stdin.pause();
 		stdin.off('data', onData);
 		queue.readingPipe = false;
+		if (encoding && stdin.readableEncoding !== encoding) stdin.setEncoding(encoding);
 		stdin.off('end', onEnd);
 		stdin.off('close', onClose);
 		releaseInputErrorHandler(stdin, onError);

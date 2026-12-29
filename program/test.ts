@@ -581,6 +581,81 @@ export default spec('program', s => {
 		});
 	}
 
+	s.test('piped input preserves UTF-8 lines across stream encodings', async a => {
+		const url = new URL('./index.js', import.meta.url).href;
+		const script = String.raw`
+			import assert from 'node:assert/strict';
+			import { PassThrough } from 'node:stream';
+			import { input } from ${JSON.stringify(url)};
+			const ask = () => input({ prompt: '' });
+			for (const encoding of [null, 'utf8', 'hex', 'base64', 'base64url']) {
+				for (const overlap of [false, true]) {
+					const stdin = new PassThrough();
+					if (encoding) stdin.setEncoding(encoding);
+					Object.defineProperty(process, 'stdin', { value: stdin, configurable: true });
+					const counts = () => ['data', 'end', 'error', 'close'].map(e => stdin.listenerCount(e));
+					const before = counts();
+					const clean = () => {
+						assert.deepEqual(counts(), before);
+						assert.ok(stdin.isPaused());
+						assert.equal(stdin.readableEncoding, encoding);
+					};
+					const timer = setTimeout(() => assert.fail('pending: ' + encoding), 1000);
+					const first = ask();
+					const second = overlap && ask();
+					stdin.write('alpha\nbeta\n');
+					assert.equal(await first, 'alpha');
+					assert.equal(await (second || ask()), 'beta');
+					clean();
+					stdin.write('one\n');
+					const one = ask();
+					const two = ask();
+					stdin.write('two\n');
+					assert.deepEqual(await Promise.all([one, two]), ['one', 'two']);
+					clean();
+					const bytes = Buffer.from('café\r');
+					stdin.write(bytes.subarray(0, 4));
+					const split = ask();
+					stdin.write(bytes.subarray(4));
+					assert.equal(await split, 'café');
+					stdin.write('\nnext\n');
+					assert.equal(await ask(), 'next');
+					clean();
+					const failure = new Error('failure');
+					const good = ask();
+					const saved = ask();
+					const queued = ask().catch(e => e);
+					stdin.write('good\n');
+					queueMicrotask(() => {
+						stdin.write('kept\n');
+						stdin.emit('error', failure);
+					});
+					assert.equal(await good, 'good');
+					assert.equal(await saved, 'kept');
+					assert.equal(await queued, failure);
+					clean();
+					const failed = ask().catch(e => e);
+					stdin.write('partial');
+					stdin.emit('error', failure);
+					assert.equal(await failed, failure);
+					clean();
+					const final = ask();
+					stdin.end('last');
+					assert.equal(await final, 'last');
+					await assert.rejects(ask(), /End of input/);
+					clean();
+					clearTimeout(timer);
+				}
+			}
+		`;
+		const { stderr } = await promisify(childProcess.execFile)(
+			process.execPath,
+			['--input-type=module', '-e', script],
+			{ timeout: 3000 },
+		);
+		a.equal(stderr, '');
+	});
+
 	s.test('piped input preserves split CRLF and UTF-8 across prompts', async a => {
 		const url = new URL('./index.js', import.meta.url).href;
 		const script = `

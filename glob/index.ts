@@ -124,6 +124,21 @@ function isLiteralName(glob: string, hasRange: boolean) {
 	return /^(?:[^/\\*?[(|{"]|\\[^/]|"(?:[^/\\"]|\\[^/])+")*$/.test(glob);
 }
 
+const namedClasses = [
+	['[:alnum:]', 'a-zA-Z0-9'],
+	['[:alpha:]', 'a-zA-Z'],
+	['[:blank:]', ' \t'],
+	['[:cntrl:]', '\x00-\x1f\x7f'],
+	['[:digit:]', '0-9'],
+	['[:graph:]', '\x21-\x7e'],
+	['[:lower:]', 'a-z'],
+	['[:print:]', '\x20-\x7e'],
+	['[:punct:]', '\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e'],
+	['[:space:]', '\t-\r '],
+	['[:upper:]', 'A-Z'],
+	['[:xdigit:]', '0-9a-fA-F'],
+] as const;
+
 function compilePositive(
 	pattern: string,
 	options: Options,
@@ -150,31 +165,49 @@ function compilePositive(
 	let isStartOfPath = true;
 	const parensMod: (string | number)[] = [];
 
+	function bracketMembers(start: number, end: number) {
+		const members = glob.slice(start, end);
+		if (!gitignore) return members;
+		return members.replace(/\\[\\a-zA-Z0-9]/g, pair =>
+			pair[1] === '\\' ? pair : pair.slice(1),
+		);
+	}
+
 	function scanBracket(start: number) {
 		const negated = gitignore && (glob[start] === '!' || glob[start] === '^');
 		if (negated) start++;
 		let slash = -1;
+		let members = '';
+		let from = start;
 		let end = start;
 		for (; end < len; end++) {
+			if (gitignore && glob.startsWith('[:', end)) {
+				const named = namedClasses.find(([token]) => glob.startsWith(token, end));
+				if (named) {
+					const [token, range] = named;
+					members += bracketMembers(from, end) + range;
+					end += token.length - 1;
+					from = end + 1;
+					continue;
+				}
+			}
+			if (gitignore && glob[end] === '\\' && /[\\[]/.test(glob[end + 1] ?? ''))
+				end++;
 			if (glob[end] === ']' && end !== start && glob[end - 1] !== '\\') break;
 			if (glob[end] === '/') slash = end;
 		}
-		return { start, end, negated, slash };
+		members += bracketMembers(from, end + 1);
+		return { start, end, negated, slash, members };
 	}
 
 	function matchBrackets(index: number) {
-		const { start, end, negated, slash } = scanBracket(index);
+		const { start, end, negated, slash, members } = scanBracket(index);
 		const excludesSlash = negated || glob[start] === '^';
 		if (slash !== -1 && !excludesSlash) lastSeparator = slash;
 		if (end === len && negated && glob[start] === ']')
 			return [end, '(?!)'] as const;
 
 		const literal = glob[start] === ']' ? '\\' : '';
-		let members = glob.slice(start, end + 1);
-		if (gitignore)
-			members = members.replace(/\\[\\a-zA-Z0-9]/g, pair =>
-				pair[1] === '\\' ? pair : pair.slice(1),
-			);
 		const result = `[${negated ? '^' : ''}${literal}${members}`;
 		const repeated = glob[end + 1] === '+';
 		if (repeated && slash === -1)

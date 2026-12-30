@@ -782,6 +782,49 @@ export default spec('glob', s => {
 		isMatch(a, 'x\\', 'x[\\\\d]', options);
 	});
 
+	s.test('gitignore matches ASCII named classes within a segment', a => {
+		const options = { gitignore: true };
+		for (const [name, accepted, rejected] of [
+			['alnum', 'aZ9', '_é'],
+			['alpha', 'aZ', '9é'],
+			['blank', ' \t', '\n'],
+			['cntrl', '\x01\n\x7f', ' '],
+			['digit', '09', 'x٣'],
+			['graph', '!A~', ' \x7f'],
+			['lower', 'az', 'A'],
+			['print', ' ~', '\t\x7f'],
+			['punct', '!@[_\x60~', ' a9'],
+			['space', ' \t\n\v\f\r', 'a\xa0'],
+			['upper', 'AZ', 'a'],
+			['xdigit', '09aF', 'gG'],
+		] as const) {
+			const pattern = 'x[[:' + name + ':]]y';
+			for (const c of accepted) isMatch(a, 'x' + c + 'y', pattern, options);
+			for (const c of rejected + '/')
+				isNotMatch(a, 'x' + c + 'y', pattern, options);
+		}
+	});
+
+	s.test('gitignore combines named classes with other bracket members', a => {
+		const options = { gitignore: true };
+		const files = 'glob/[[:alpha:]]*.ts';
+		isMatch(a, 'glob/index.ts', files, options);
+		isMatch(a, 'glob/test.ts', files, options);
+		isNotMatch(a, 'glob/1.ts', files, options);
+		isMatch(a, 'dir/file1.txt', 'file[[:digit:]].txt', options);
+		isNotMatch(a, 'filex.txt', 'file[[:digit:]].txt', options);
+		isMatch(a, 'a.js', '[![:digit:]].js', options);
+		isNotMatch(a, '1.js', '[![:digit:]].js', options);
+		isMatch(a, '_.js', '[[:digit:]_].js', options);
+		isMatch(a, '1.js', '[[:digit:]_].js', options);
+		isNotMatch(a, 'a.js', '[[:digit:]_].js', options);
+		isMatch(a, 'A1!', '[A-Z[:digit:][:punct:]]+', options);
+		isNotMatch(a, 'x!/!y', 'x[[:punct:]]+y', options);
+		isNotMatch(a, 'xa/by', 'x[^[:digit:]]+y', options);
+		isNotMatch(a, '1', '[[:digit:]]');
+		isNotMatch(a, '1', '[\\[:digit:]]', options);
+	});
+
 	s.test('gitignore treats a leading ! in a character class as negation', a => {
 		const options = { gitignore: true };
 		for (const pattern of ['rx/[!t]*.ts', 'rx/[^t]*.ts']) {

@@ -6,7 +6,7 @@ Lightweight, efficient tool for extracting files from gzip-compressed tarballs.
 
 ## Project Details
 
--   Branch Version: [0.1.0](https://npmjs.com/package/@cxl/tgz/v/0.1.0)
+-   Branch Version: [0.2.0](https://npmjs.com/package/@cxl/tgz/v/0.2.0)
 -   License: GPL-3.0
 -   Documentation: [Link](https://cxlio.github.io/docs/@cxl/tgz)
 -   Report Issues: [Github](https://github.com/cxlio/open/issues)

@@ -3,6 +3,10 @@ interface Header {
 	lastModified: Date;
 }
 
+export interface Options {
+	hardLinks?: boolean;
+}
+
 export interface Output extends Header {
 	content: Uint8Array;
 }
@@ -84,8 +88,9 @@ function paxTime(value: string) {
 	if (Number.isFinite(date.getTime())) return date;
 }
 
-function parsePax(data: Uint8Array, global?: { mtime?: Date }) {
+function parsePax(data: Uint8Array, hardLinks: boolean, global?: { mtime?: Date }) {
 	let path: Uint8Array | undefined;
+	let linkPath: Uint8Array | undefined;
 	let size: number | undefined;
 	let lastModified: Date | undefined;
 	let start = 0;
@@ -111,6 +116,8 @@ function parsePax(data: Uint8Array, global?: { mtime?: Date }) {
 			throw new Error('Unsupported GNU PAX sparse file');
 		} else if (record.startsWith('path='))
 			path = copy(data.subarray(data.indexOf(61, space + 1) + 1, end - 1));
+		else if (hardLinks && record.startsWith('linkpath='))
+			linkPath = copy(data.subarray(data.indexOf(61, space + 1) + 1, end - 1));
 		else if (record === 'mtime=') lastModified = new Date(NaN);
 		else if (record.startsWith('mtime=')) lastModified = paxTime(record.slice(6));
 		else if (record.startsWith('size=')) {
@@ -121,7 +128,7 @@ function parsePax(data: Uint8Array, global?: { mtime?: Date }) {
 		}
 		start = end;
 	}
-	return { path, size, lastModified };
+	return { path, linkPath, size, lastModified };
 }
 
 /* 
@@ -130,7 +137,7 @@ function parsePax(data: Uint8Array, global?: { mtime?: Date }) {
    and closes it. This stream is then passed into the `untarStream` function for 
    extracting the tar file contents.
 */
-export function untar(buffer: Uint8Array) {
+export function untar(buffer: Uint8Array, options?: Options) {
 	return untarStream(
 		new ReadableStream({
 			pull(controller) {
@@ -138,6 +145,7 @@ export function untar(buffer: Uint8Array) {
 				controller.close();
 			},
 		}),
+		options,
 	);
 }
 
@@ -147,8 +155,10 @@ export function untar(buffer: Uint8Array) {
    This function maintains minimal memory usage by iterating over the stream and avoids loading the full archive into memory. 
    It's robust enough to handle edge cases like fragmented tar data and flexible filenames.
 */
-export async function untarStream(stream: ReadableStream<Uint8Array>) {
+export async function untarStream(stream: ReadableStream<Uint8Array>, options?: Options) {
 	const result: Output[] = [];
+	const targets = options?.hardLinks ? new Map<string, Uint8Array>() : undefined;
+	let linkPath: Uint8Array | undefined;
 	let header: Header | 'D' | 'L' | 'K' | 'x' | 'g' | undefined;
 	let expected = 512;
 	let size = 0;
@@ -161,6 +171,11 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 	const globalPax: { mtime?: Date } = {};
 	let needsMember = false;
 	let zeroBlocks = 0;
+
+	function emit(member: Header, content: Uint8Array) {
+		result.push({ ...member, content });
+		targets?.set(member.path, content);
+	}
 
 	function checkEnd() {
 		if (needsMember) throw new Error('Truncated tar header');
@@ -200,9 +215,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 			string(buffer, 263, 2) === '00';
 	}
 
-	function entryPath(buffer: Uint8Array, regular: boolean) {
-		const override = longName?.length ? longName : undefined;
-		longName = undefined;
+	function entryPath(buffer: Uint8Array, regular: boolean, override?: Uint8Array) {
 		const name = override ?? field(buffer, 0, 100);
 		let path = regular ? decodePath(name) : pathDecoder.decode(name);
 		if (!override && regular && hasPrefix(buffer)) {
@@ -213,18 +226,51 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 		return path;
 	}
 
+	function readHeader(buffer: Uint8Array) {
+		const type = headerType(buffer);
+		if (type === 'V') return;
+		const regular = isRegular(type);
+		size = entrySize(buffer, regular);
+		const hardLink = targets && type === '1' && size === 0;
+		const metadata = isMetadata(type);
+		const path = entryPath(buffer, regular || !!hardLink,
+			longName?.length && !(metadata && targets) ? longName : undefined);
+		const lastModified = entryTime(buffer);
+
+		if (metadata) {
+			header = type;
+			if (type !== 'g') needsMember = true;
+			if (!targets) longName = undefined;
+		} else {
+			needsMember = false;
+			paxSize = undefined;
+			paxModified = undefined;
+			if (regular) header = { path, lastModified };
+			else if (hardLink) {
+				const target = decodePath(linkPath ?? field(buffer, 157, 100));
+				const content = targets.get(target);
+				if (!content) throw new Error(`Missing hard link target: ${target}`);
+				emit({ path, lastModified }, content);
+			} else if (type === 'D') header = type;
+			longName = linkPath = undefined;
+		}
+		if (header) expected = pad512(size);
+	}
+
 	function consume(buffer: Uint8Array, assembled?: Uint8Array) {
 		while (buffer.length >= expected) {
 			if (header) {
 				if (header === 'L') longName = copy(field(buffer, 0, size));
-				else if (header === 'g') parsePax(buffer.subarray(0, size), globalPax);
-				else if (header === 'x')
-					({ path: longName, size: paxSize, lastModified: paxModified } = parsePax(buffer.subarray(0, size)));
-				else if (typeof header === 'object')
-					result.push({
-						...header,
-						content: assembled ?? copy(buffer.subarray(0, size)),
-					});
+				else if (header === 'K' && targets) linkPath = copy(field(buffer, 0, size));
+				else if (header === 'g') parsePax(buffer.subarray(0, size), false, globalPax);
+				else if (header === 'x') {
+					const pax = parsePax(buffer.subarray(0, size), !!targets);
+					longName = pax.path ?? longName;
+					linkPath = pax.linkPath ?? linkPath;
+					paxSize = pax.size;
+					paxModified = pax.lastModified;
+				} else if (typeof header === 'object')
+					emit(header, assembled ?? copy(buffer.subarray(0, size)));
 				buffer = buffer.subarray(expected);
 				header = undefined;
 				expected = 512;
@@ -237,29 +283,7 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
 				continue;
 			}
 			zeroBlocks = 0;
-			if (buffer[0]) {
-				const type = headerType(buffer);
-				if (type === 'V') {
-					buffer = buffer.subarray(512);
-					continue;
-				}
-				const regular = isRegular(type);
-				size = entrySize(buffer, regular);
-				const path = entryPath(buffer, regular);
-				const lastModified = entryTime(buffer);
-
-				if (isMetadata(type)) {
-					header = type;
-					if (type !== 'g') needsMember = true;
-				} else {
-					needsMember = false;
-					paxSize = undefined;
-					paxModified = undefined;
-					if (regular) header = { path, lastModified };
-					else if (type === 'D') header = type;
-				}
-				if (header) expected = pad512(size);
-			}
+			if (buffer[0]) readHeader(buffer);
 			buffer = buffer.subarray(512);
 		}
 		return buffer;
@@ -340,8 +364,8 @@ export async function untarStream(stream: ReadableStream<Uint8Array>) {
    and then passes the resulting uncompressed stream into the `untarStream` function 
    for parsing and extracting its contents. 
 */
-export default async function tgz(stream: ReadableStream<Uint8Array>) {
+export default async function tgz(stream: ReadableStream<Uint8Array>, options?: Options) {
 	const ds = new DecompressionStream('gzip');
 	const decompressedStream = stream.pipeThrough(ds);
-	return untarStream(decompressedStream);
+	return untarStream(decompressedStream, options);
 }

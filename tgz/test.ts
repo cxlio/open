@@ -1,5 +1,5 @@
 import { spec } from '@cxl/spec';
-import tgz, { untarStream, untar } from './index.js';
+import tgz, { untarStream, untar, type Options } from './index.js';
 
 const decode = (buffer: Uint8Array) => new TextDecoder().decode(buffer);
 
@@ -379,9 +379,9 @@ export default spec('tgz', it => {
 
 	const adapters = [
 		['untar', untar],
-		['untarStream', (tar: Uint8Array) => untarStream(chunksOf(tar, 137))],
-		['tgz', (tar: Uint8Array) =>
-			tgz(chunksOf(tar, 137).pipeThrough(new CompressionStream('gzip')))],
+		['untarStream', (tar: Uint8Array, options?: Options) => untarStream(chunksOf(tar, 137), options)],
+		['tgz', (tar: Uint8Array, options?: Options) =>
+			tgz(chunksOf(tar, 137).pipeThrough(new CompressionStream('gzip')), options)],
 	] as const;
 	const extractors = (tar: Uint8Array) =>
 		adapters.map(([, extract]) => () => extract(tar));
@@ -401,6 +401,74 @@ export default spec('tgz', it => {
 		const error = await tgz(chunksOf(gzip.slice(0, -1), 17)).catch((e: unknown) => e);
 		a.ok(error instanceof Error);
 	});
+
+	const file = (path: string, value = 'abc') => {
+		const entry = namedTar(path).slice(0, 1024);
+		entry[134] = 51;
+		entry.set(encoder.encode(value), 512);
+		checksum(entry);
+		return entry;
+	};
+
+	const link = (path: string, target: string, type = '1') => {
+		const entry = namedTar(path).slice(0, 512);
+		entry[134] = 48;
+		entry[146] = 55;
+		entry[156] = type.charCodeAt(0);
+		entry.set(encoder.encode(target), 157);
+		checksum(entry);
+		return entry;
+	};
+
+	const enabled = { hardLinks: true };
+	for (const [name, extract] of adapters) {
+		it.should(`only emit hard links on request via ${name}`, async a => {
+			const tar = Buffer.concat([
+				file('original.txt'), link('alias.txt', 'original.txt'),
+				link('sym', 'original.txt', '2'), file('later.txt'),
+			]);
+			for (const options of [undefined, { hardLinks: false }])
+				a.equalValues((await extract(tar, options)).map(f => f.path), ['original.txt', 'later.txt']);
+			const files = await extract(tar, enabled);
+			a.equalValues(files.map(f => [f.path, decode(f.content), f.lastModified.getTime()]), [
+				['original.txt', 'abc', 0], ['alias.txt', 'abc', 7000], ['later.txt', 'abc', 0],
+			]);
+			a.ok(files[0]?.content === files[1]?.content);
+		});
+
+		it.should(`resolve long GNU and PAX hard links via ${name}`, async a => {
+			const target = 't'.repeat(600);
+			const alias = link('fallback', 'missing');
+			for (const [original, hard] of [
+				[paxTar(target + '\0', 'L', file('short')),
+					paxTar('alias\0', 'L', paxTar(target + '\0', 'K', alias))],
+				[paxTar(`610 path=${target}\n`, 'x', file('short')),
+					paxTar(`614 linkpath=${target}\n14 path=alias\n12 mtime=42\n`, 'x', alias)],
+			] as const) {
+				const tar = Buffer.concat([original, hard, file('later', 'xyz'), link('next', 'later')]);
+				const files = await extract(tar, enabled);
+				a.equalValues(files.map(f => [f.path, decode(f.content)]), [
+					[target, 'abc'], ['alias', 'abc'], ['later', 'xyz'], ['next', 'xyz'],
+				]);
+				a.equal(files[1]?.lastModified.getTime(), hard[156] === 76 ? 7000 : 42000);
+				a.equal(files[2]?.lastModified.getTime(), 0);
+			}
+		});
+
+		it.should(`resolve only earlier archive entries via ${name}`, async a => {
+			const tar = Buffer.concat([
+				file('source'), link('first', 'source'), file('source', 'xyz'),
+				link('chain', 'first'), link('latest', 'source'),
+			]);
+			const files = await extract(tar, enabled);
+			a.equalValues(files.map(f => decode(f.content)), ['abc', 'abc', 'xyz', 'abc', 'xyz']);
+			const missing = link('alias', 'source');
+			for (const input of [missing, Buffer.concat([missing, file('source')])]) {
+				const error = await extract(input, enabled).catch((e: unknown) => e);
+				a.ok(error instanceof Error && error.message === 'Missing hard link target: source');
+			}
+		});
+	}
 
 	for (const [name, extract] of adapters) {
 		it.should(`stop at two zero headers via ${name}`, async a => {

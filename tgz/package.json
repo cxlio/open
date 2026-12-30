@@ -1,6 +1,6 @@
 {
 	"name": "@cxl/tgz",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"description": "Lightweight, efficient tool for extracting files from gzip-compressed tarballs.",
 	"license": "GPL-3.0",
 	"bugs": "https://github.com/cxlio/open/issues",

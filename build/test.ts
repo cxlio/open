@@ -2875,7 +2875,7 @@ process.stdout.write(output.source);`,
 		});
 	});
 
-	cli.test('benchmark target', async a => {
+	cli.test('benchmark target', async (a: TestApi) => {
 		const args: string[] = [];
 		const capture = ['--updateBaselines'];
 		const filteredCapture = [...capture, '--grep', 'timer operation'];
@@ -2886,20 +2886,25 @@ process.stdout.write(output.source);`,
 		await mkdir(packageDir);
 		await writeFile(join(rootDir, 'package.json'), '{"name":"root","type":"module"}');
 		await writeFile(join(packageDir, 'package.json'), '{"name":"fixture"}');
-		const source = `import { setTimeout } from 'node:timers/promises';
+		const source = (slow = false) => `import { mock } from 'node:test';
 import { spec } from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, '../spec/index.js')).href)};
-export default spec('fixture', s => s.test('timer operation', a =>
-	a.benchmark(() => setTimeout(process.env.CXL_TEST_SLOW_BENCHMARK ? 16 : 2),
-		{ warmup: 0, sampleTime: 2, samples: 7, maxRegression: 100 })
-));
+export default spec('fixture', s => s.test('timer operation', async a => {
+	let elapsed = 0;
+	const clock = mock.method(performance, 'now', () => elapsed);
+	try {
+		await a.benchmark(async () => { elapsed += ${slow ? 16 : 2}; },
+			{ warmup: 0, sampleTime: 2, samples: 7, maxRegression: 100 });
+	} finally {
+		clock.mock.restore();
+	}
+}));
 `;
 		const script = withWorkspaceImportMap(
 			`const build = await import(${JSON.stringify(pathToFileURL(join(import.meta.dirname, 'spec.js')).href)});
 const steps = JSON.parse(process.argv[2]);
 const outcomes = [];
-for (const { outputDir, args, slow, ordinary } of steps) {
+for (const { outputDir, args, ordinary } of steps) {
 	process.argv.splice(2, process.argv.length, ...args);
-	if (slow) process.env.CXL_TEST_SLOW_BENCHMARK = '1';
 	let failure;
 	try {
 		const options = { appId: 'fixture', outputDir, node: true };
@@ -2922,7 +2927,7 @@ console.log(JSON.stringify(outcomes));`,
 			const runs = await Promise.all(steps.map(async (step, index) => {
 				const outputDir = join(rootDir, 'dist', String(index));
 				await mkdir(outputDir, { recursive: true });
-				await writeFile(join(outputDir, 'test-benchmark.js'), source);
+				await writeFile(join(outputDir, 'test-benchmark.js'), source(step.slow));
 				return { ...step, outputDir };
 			}));
 			const { stdout } = await execFileAsync(
@@ -2972,9 +2977,13 @@ console.log(JSON.stringify(outcomes));`,
 		a.equal(captured?.success, true);
 		a.ok(captured?.baseline);
 		a.equal(refusedExisting?.baseline, captured?.baseline);
-		a.equal(matched?.success, true);
-		a.equal(slower?.success, false);
-		a.equal(slower?.comparison?.status, 'regressed');
+		a.assert(matched?.comparison);
+		a.assert(slower?.comparison);
+		a.equal(matched.success, true);
+		a.equal(matched.comparison.change, 0);
+		a.equal(slower.success, false);
+		a.equal(slower.comparison.status, 'regressed');
+		a.equal(slower.comparison.change, 700);
 		a.equal(existsSync(path), true);
 	});
 

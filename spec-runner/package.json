@@ -1,6 +1,6 @@
 {
 	"name": "@cxl/spec-runner",
-	"version": "0.5.17",
+	"version": "0.5.18",
 	"bin": {
 		"cxl-spec": "index.js"
 	},

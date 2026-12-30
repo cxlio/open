@@ -10,6 +10,7 @@ import type { CDPSession, ConnectionTransport } from 'puppeteer';
 import * as puppeteer from 'puppeteer';
 import { type Coverage, type Report, generateReport } from './report.js';
 import { mergeScriptFunctions } from './coverage.js';
+import { parseGrep } from './grep.js';
 import { processBenchmarks } from './benchmark.js';
 import { run } from './runner.js';
 import type {} from './runner-node.js';
@@ -28,7 +29,7 @@ import { setImmediate as nextTurn, setTimeout as delay } from 'node:timers/promi
 import { createServer } from 'http';
 import { tmpdir } from 'os';
 import { basename, join, resolve } from 'path';
-import { rejects } from 'node:assert/strict';
+import { rejects, throws } from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -249,6 +250,36 @@ process.stdout.write(JSON.stringify(report), () => process.exit(0));`,
 }
 
 const tester = spec('tester', s => {
+	s.test('parseGrep preserves indices and case flags', a => {
+		a.equal(parseGrep('/checkout/d')?.flags, 'd');
+		const grep = parseGrep('/checkout/di');
+		a.equal(grep?.flags, 'di');
+		a.ok(grep?.test('suite CHECKOUT'));
+	});
+
+	s.test('parseGrep filters a suite by Unicode set intersection', async a => {
+		const ran: string[] = [];
+		const suite = spec('suite', group => {
+			for (const name of ['checkout abc', 'checkout é'])
+				group.test(name, t => {
+					ran.push(name);
+					t.ok(true);
+				});
+		});
+		await suite.run(parseGrep('/checkout [\\p{Letter}&&\\p{ASCII}]+/v'));
+		a.equalValues(ran, ['checkout abc']);
+	});
+
+	s.test('parseGrep validates flags and preserves existing patterns', a => {
+		throws(() => parseGrep('/checkout/dd'), SyntaxError);
+		throws(() => parseGrep('/checkout/uv'), SyntaxError);
+		a.ok(parseGrep('/checkout/i')?.test('CHECKOUT'));
+		a.ok(parseGrep('check.out')?.test('check-out'));
+		a.ok(parseGrep('/checkout/z')?.test('/checkout/z'));
+		a.equal(parseGrep(), undefined);
+		a.equal(parseGrep(''), undefined);
+	});
+
 	for (const explicit of [true, false]) {
 		s.test('attribute nested Node coverage ' + (explicit ? 'with' : 'without') + ' vfsRoot', async a => {
 			const root = await mkdtemp(join(import.meta.dirname, 'node-root-'));

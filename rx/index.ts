@@ -499,6 +499,13 @@ export class ReplaySubject<T, ErrorT = unknown> extends Subject<T, ErrorT> {
 
 	constructor(public readonly bufferSize: number = Infinity) {
 		super();
+		if (
+			bufferSize !== Infinity &&
+			(!Number.isInteger(bufferSize) || bufferSize < 0)
+		)
+			throw new RangeError(
+				'Replay capacity must be a nonnegative integer or Infinity'
+			);
 	}
 
 	error(val: ErrorT) {

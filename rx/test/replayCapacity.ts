@@ -1,5 +1,5 @@
 import { spec } from '@cxl/spec';
-import { ReplaySubject, Subject, shareReplay, take } from '../index.js';
+import { observable, ReplaySubject, Subject, shareReplay, take } from '../index.js';
 
 export default spec('Replay capacity', it => {
 	for (const api of ['ReplaySubject', 'shareReplay']) {
@@ -10,6 +10,24 @@ export default spec('Replay capacity', it => {
 			}
 			const source = new Subject<number>();
 			return { source, stream: source.pipe(shareReplay(size)) };
+		}
+
+		for (const size of [-1, -Infinity, NaN, 1.5]) {
+			it.should(`reject ${api}(${size}) before startup`, a => {
+				let starts = 0;
+				const source = observable<number>(() => {
+					starts++;
+				});
+				let failure: unknown;
+				try {
+					if (api === 'ReplaySubject') new ReplaySubject(size);
+					else source.pipe(shareReplay(size));
+				} catch (error) {
+					failure = error;
+				}
+				a.equal(failure instanceof RangeError, true);
+				a.equal(starts, 0);
+			});
 		}
 
 		for (const limited of [false, true]) {
@@ -143,17 +161,20 @@ export default spec('Replay capacity', it => {
 			});
 		}
 
-		it.should(`preserve bounded and default history with ${api}`, a => {
-			for (const size of [1, 2, undefined]) {
+		for (const size of [1, 2, undefined, Infinity]) {
+			it.should(`preserve live and replay order with ${api}(${size ?? ''})`, a => {
 				const { source, stream } = create(size);
-				const values: number[] = [];
-				stream.subscribe();
-				source.next(1);
-				source.next(2);
-				source.next(3);
-				stream.subscribe(v => values.push(v));
-				a.equal(values.join(), [1, 2, 3].slice(-(size ?? 3)).join());
-			}
-		});
+				const live: number[] = [];
+				const late: number[] = [];
+				stream.subscribe(v => live.push(v));
+				for (let i = 0; i < 10_000; i++) source.next(i);
+				stream.subscribe(v => late.push(v));
+				const count = Math.min(size ?? Infinity, 10_000);
+				a.equal(live.length, 10_000);
+				a.equal(live.every((v, i) => v === i), true);
+				a.equal(late.length, count);
+				a.equal(late.every((v, i) => v === 10_000 - count + i), true);
+			});
+		}
 	}
 });

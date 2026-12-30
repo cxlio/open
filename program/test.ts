@@ -649,10 +649,13 @@ export default spec('program', s => {
 					const failed = ask().catch(e => e);
 					stdin.write('partial');
 					stdin.emit('error', failure);
+					stdin.write('fresh\n');
 					assert.equal(await failed, failure);
 					clean();
+					assert.equal(await ask(), 'fresh');
+					clean();
 					const final = ask();
-					stdin.end('last');
+					stdin.end(overlap ? 'last\n' : 'last');
 					assert.equal(await final, 'last');
 					await assert.rejects(ask(), /End of input/);
 					clean();

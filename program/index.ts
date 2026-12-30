@@ -465,6 +465,7 @@ function pipedByteEncoding(stdin: NodeJS.ReadStream) {
 }
 
 interface InputQueue {
+	pipeEncoding?: BufferEncoding;
 	readingPipe?: boolean;
 	tail?: Promise<string>;
 	failure?: Error;
@@ -494,7 +495,8 @@ async function queueInput(stdin: NodeJS.ReadStream, prompt: string, mask?: boole
 				if (state.rest.endsWith('\r')) state.rest += '\n';
 				if (!state.rest) state.afterCR = false;
 				state.decoder = new StringDecoder();
-				if (stdin.readableEncoding) stdin.setEncoding(stdin.readableEncoding);
+				const restore = queue.pipeEncoding ?? stdin.readableEncoding;
+				if (restore) stdin.setEncoding(restore);
 			}
 		},
 	};
@@ -600,6 +602,7 @@ async function readPipedLine(stdin: NodeJS.ReadStream, queue: InputQueue) {
 			stdin.once('close', onClose);
 			if (encoding) {
 				const buffered = takeEncodedInput(stdin, encoding);
+				queue.pipeEncoding = encoding;
 				stdin.setEncoding('latin1');
 				if (onData(buffered)) return promise;
 			}
@@ -612,6 +615,7 @@ async function readPipedLine(stdin: NodeJS.ReadStream, queue: InputQueue) {
 		stdin.pause();
 		stdin.off('data', onData);
 		queue.readingPipe = false;
+		queue.pipeEncoding = undefined;
 		if (encoding && stdin.readableEncoding !== encoding) stdin.setEncoding(encoding);
 		stdin.off('end', onEnd);
 		stdin.off('close', onClose);

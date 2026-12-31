@@ -86,16 +86,49 @@ function fixedWidthRange(start: string, end: string) {
  * handling edge cases such as unclosed groups, escaped characters, and match modifiers.
  * This low-level utility is used internally by the `globToRegex` function for pattern matching.
  */
-function globToRegexString(pattern: string, options: Options = {}, index = 0): string {
-	const { glob, negate, matchesNothing } = prepareGlob(pattern, options.gitignore, index);
+function globToRegexString(
+	{ glob, negate, matchesNothing }: ReturnType<typeof prepareGlob>,
+	options: Options,
+	ordered = false,
+): string {
 	if (matchesNothing) return '(?!)';
 	if (!glob) return '[\\s\\S]*';
 
 	const branches = options.gitignore && simpleAlternatives(glob);
+	const fullPath = ordered || negate;
 	const positive = branches
-		? compileAlternatives(branches, options, negate, glob.startsWith('{'))
-		: compilePositive(glob, options, negate, false);
-	return negate ? `^(?:(?!${positive})[\\s\\S]*)$` : positive;
+		? compileAlternatives(branches, options, fullPath, glob.startsWith('{'))
+		: compilePositive(glob, options, fullPath, false);
+	return negate && !ordered ? `^(?:(?!${positive})[\\s\\S]*)$` : positive;
+}
+
+function compileArray(patterns: readonly string[], options: Options) {
+	const rules = patterns.map((p, i) => prepareGlob(p, options.gitignore, i));
+	const ordered = options.gitignore && rules.some(rule => rule.negate);
+	const sources = rules.map(rule => {
+		const pattern = globToRegexString(rule, options, ordered);
+		if (options.gitignore) createRegex(pattern, patterns);
+		return pattern;
+	});
+	if (!ordered) return `(?:${sources.join('|')})`;
+
+	let source = '(?!)';
+	const exceptions: string[] = [];
+	function applyExceptions() {
+		if (!exceptions.length) return;
+		source = `(?!${exceptions.join('|')})(?:${source})`;
+		exceptions.length = 0;
+	}
+
+	for (const [i, pattern] of sources.entries()) {
+		if (rules[i]?.negate) exceptions.push(pattern);
+		else {
+			applyExceptions();
+			source = `${pattern}|${source}`;
+		}
+	}
+	applyExceptions();
+	return `^(?:${source})`;
 }
 
 function simpleAlternatives(glob: string) {
@@ -109,11 +142,11 @@ function simpleAlternatives(glob: string) {
 function compileAlternatives(
 	branches: string[],
 	options: Options,
-	negate: boolean,
+	fullPath: boolean,
 	braceList: boolean,
 ) {
 	const parts = branches.map(branch =>
-		/^\/*$/.test(branch) ? '(?!)' : compilePositive(branch, options, negate, braceList),
+		/^\/*$/.test(branch) ? '(?!)' : compilePositive(branch, options, fullPath, braceList),
 	);
 	return `(?:${parts.join('|')})`;
 }
@@ -142,7 +175,7 @@ const namedClasses = [
 function compilePositive(
 	pattern: string,
 	options: Options,
-	negate: boolean,
+	fullPath: boolean,
 	braceList: boolean,
 ): string {
 	const { matchBase, gitignore } = options;
@@ -780,14 +813,14 @@ function compilePositive(
 	}
 
 	const alternatives = finishAlternatives();
-	if (alternatives) return compileAlternatives(alternatives, options, negate, braceList);
+	if (alternatives) return compileAlternatives(alternatives, options, fullPath, braceList);
 
 	// --- gitignore postprocessing / anchoring ---
 	const effectiveMatchBase =
 		!anchoredToRoot && (matchBase || (gitignore && !glob.includes('/')));
 
 	const prefix = effectiveMatchBase
-		? negate
+		? fullPath
 			? '(?:[\\s\\S]*/)?'
 			: '(?:^|/)'
 		: '^';
@@ -807,15 +840,19 @@ function compilePositive(
  */
 export function globToRegex(
 	glob: string | readonly string[],
-	options?: Options,
+	options: Options = {},
 ) {
 	if (Array.isArray(glob) && glob.length === 0) return /(?!)/;
 
 	const reStr =
 		typeof glob === 'string'
-			? globToRegexString(glob, options)
-			: `(?:${glob.map((g, i) => globToRegexString(g, options, i)).join('|')})`;
+			? globToRegexString(prepareGlob(glob, options.gitignore, 0), options)
+			: compileArray(glob, options);
 
+	return createRegex(reStr, glob);
+}
+
+function createRegex(reStr: string, glob: string | readonly string[]) {
 	try {
 		return new RegExp(reStr);
 	} catch (e) {

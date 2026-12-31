@@ -486,6 +486,46 @@ export default spec('glob', s => {
 		isNotMatch(a, 'app/config.json', 'config.json');
 	});
 
+	s.test('gitignore arrays use the last matching rule for each path', a => {
+		const options = { gitignore: true };
+		const rules = ['*.log', '!keep.log'] as const;
+		const paths = ['debug.log', 'app/debug.log', 'keep.log', 'app/keep.log', 'src/index.ts'];
+		const ignored = globToRegex(rules, options);
+		const reversed = globToRegex([...rules].reverse(), options);
+		const restored = globToRegex([...rules, '/keep.log'], options);
+		a.equalValues(paths.filter(p => ignored.test(p)), paths.slice(0, 2));
+		a.equalValues(paths.filter(p => reversed.test(p)), paths.slice(0, 4));
+		a.equalValues(paths.filter(p => restored.test(p)), paths.slice(0, 3));
+		const exceptions = globToRegex([...rules, '!debug.log'], options);
+		a.equalValues(paths.filter(p => exceptions.test(p)), []);
+		a.ok(ignored.test('debug.log'));
+		a.ok(globToRegex(rules).test('src/index.ts'));
+		a.ok(globToRegex('!keep.log', options).test('src/index.ts'));
+		for (const lines of [[], ['# comment'], ['', '  '], ['!keep.log']])
+			a.equalValues(paths.filter(p => globToRegex(lines, options).test(p)), []);
+		a.throws(() => globToRegex(['![abc'], options));
+		a.throws(() => globToRegex(['*.log', '![abc', '!/*'], options));
+		a.throws(() => globToRegex(['[abc', '/*'], options));
+	});
+
+	s.test('ordered exceptions retain gitignore pattern semantics', a => {
+		const options = { gitignore: true, matchBase: true };
+		const re = globToRegex([
+			'\uFEFF!!{*.log,dist/}\r', '# comment', '', '!!!/keep.log\r',
+			'!dist/save/', '\\!literal',
+		], options);
+		a.ok(!re.test('keep.log'));
+		a.ok(re.test('app/keep.log'));
+		a.ok(re.test('app/dist/file'));
+		a.ok(!re.test('app/dist/save/file'));
+		a.ok(re.test('!literal'));
+		a.ok(!re.test('literal'));
+		const extglob = globToRegex(['!(skip).ts', '!keep.ts'], options);
+		a.ok(extglob.test('app/main.ts'));
+		a.ok(!extglob.test('app/skip.ts'));
+		a.ok(!extglob.test('app/keep.ts'));
+	});
+
 	s.test('gitignore root anchors take precedence over matchBase', a => {
 		const options = { gitignore: true, matchBase: true };
 		isMatch(a, 'README.md', '/README.md', options);

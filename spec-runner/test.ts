@@ -2425,6 +2425,35 @@ export default spec('managed proxy fixture', async s => {
 		a.ok(output.includes('service stderr'));
 	});
 
+	s.test('browser relative module imports', async a => {
+		const dir = await mkdtemp(join(import.meta.dirname, 'modules-'));
+		try {
+			await writeFile(join(dir, 'value.mjs'), 'export default 42;');
+			await writeFile(join(dir, 'control.js'), 'export default 7;');
+			await writeFile(join(dir, 'test.js'), `import { spec } from '@cxl/spec';
+import value from './value.mjs';
+import control from './control.js';
+export default spec('relative imports', s => s.test('modules', async a => {
+	a.equal(value, 42);
+	a.equal(control, 7);
+	const response = await fetch(new URL('./value.mjs', import.meta.url));
+	a.equal(response.headers.get('content-type'), 'text/javascript');
+}));`);
+			const report = await run({
+				entryFile: `./${basename(dir)}/test.js`,
+				importmap: browserImportmap,
+				vfsRoot: '..',
+				ignoreCoverage: true,
+				reportPath: join(dir, 'report.json'),
+				sources: new Map(),
+				log: () => {},
+			});
+			a.ok(report.success, JSON.stringify(report.testReport));
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
 	s.test('browser binary static-file execution', async a => {
 		const report = await run({
 			node: false,

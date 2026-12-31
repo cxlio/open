@@ -46,6 +46,7 @@ const contentTypes: Record<string, string> = {
 	'.js': 'text/javascript',
 	'.json': 'application/json',
 	'.map': 'application/json',
+	'.mjs': 'text/javascript',
 	'.png': 'image/png',
 	'.svg': 'image/svg+xml',
 	'.text': 'text/plain',

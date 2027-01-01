@@ -377,6 +377,39 @@ export default spec('nested', s => s.test('value', t => t.equal(value, 42)));`);
 		});
 	}
 
+	fixtureTest('browser CLI inline importmap', async (a: TestApi, signal) => {
+		const dir = await mkdtemp(join(import.meta.dirname, 'importmap-cli-'));
+		try {
+			await writeFile(join(dir, 'suite.js'), `import { spec } from '@cxl/spec';
+export default spec('mapped suite', s => s.test('mapped assertion', t => t.ok(true)));`);
+			const { code, stdout, stderr } = await runFailingCli([
+				'--importmap', browserImportmap, './suite.js', '--vfsRoot', '../..', '--ignoreCoverage',
+			], [], process.env, 10000, dir, signal);
+			a.assert(code === undefined, stdout + stderr);
+			const report: Report = JSON.parse(await readFile(join(dir, 'test-report.json'), 'utf8'));
+			a.ok(report.success);
+			a.equal(report.testReport.name, 'mapped suite');
+			a.equalValues(report.testReport.tests.map(test => test.name), ['mapped assertion']);
+			a.equal(report.testReport.tests[0]?.results[0]?.success, true);
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	fixtureTest('Node CLI ignores browser importmap', async (a, signal) => {
+		const dir = await mkdtemp(join(import.meta.dirname, 'node-importmap-'));
+		try {
+			await writeFile(join(dir, 'suite.js'), `import { spec } from '@cxl/spec';
+export default spec('node suite', s => s.ok(true));`);
+			const { code, stdout, stderr } = await runFailingCli([
+				'--node', '--importmap', browserImportmap, './suite.js', '--ignoreCoverage',
+			], [], process.env, 5000, dir, signal);
+			a.equal(code, undefined, stdout + stderr);
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
 	async function figureFixture(a: TestApi, root: string, signal: AbortSignal) {
 		const dir = await mkdtemp(join(import.meta.dirname, 'baseline-'));
 		const path = (...parts: string[]) => join(dir, ...parts);

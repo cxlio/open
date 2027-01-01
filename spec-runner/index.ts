@@ -30,7 +30,7 @@ export type SpecRunnerOptions = Omit<
 	'failurePage'
 > & { readonly failurePage?: number };
 
-export type SpecRunner = Omit<SpecRunnerOptions, '$' | 'grep' | 'concurrency'> & {
+export type SpecRunner = Omit<SpecRunnerOptions, '$' | 'grep' | 'concurrency' | 'importmap'> & {
 	concurrency?: number;
 	entryFile: string;
 	additionalEntries?: string[];
@@ -77,6 +77,10 @@ const parameters = {
 	browserUrl: {
 		type: 'string',
 		help: 'Initial URL to open in the browser runner.',
+	},
+	importmap: {
+		type: 'string',
+		help: 'Inline JSON import map to inject before loading browser suites.',
 	},
 	vfsRoot: {
 		type: 'string',
@@ -158,7 +162,7 @@ function validateReportPaths(config: SpecRunner) {
 }
 
 const start = program({}, async ({ log }) => {
-	const { $, concurrency, grep: grepPattern, failurePage, ...rest } =
+	const { $, concurrency, grep: grepPattern, failurePage, importmap, ...rest } =
 		parseArgv(parameters);
 	const config: SpecRunner = {
 		entryFile: $[0] || './test.js',
@@ -174,6 +178,7 @@ const start = program({}, async ({ log }) => {
 		sources: new Map(),
 		onGeneratedFile: path => console.log(`generated: ${path}`),
 		...rest,
+		importmap: rest.node ? undefined : importmap,
 		failurePage: parseFailurePage(failurePage),
 		grep: parseGrep(grepPattern),
 	};

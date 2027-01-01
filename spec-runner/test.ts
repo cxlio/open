@@ -3003,6 +3003,36 @@ export default spec('relative imports', s => s.test('modules', async a => {
 		}
 	});
 
+	s.test('isolated Node benchmark reports', async a => {
+		const options = {
+			node: true,
+			mjs: true,
+			entryFile: './test-benchmark-node-fixture.js',
+			reportPath: 'benchmark-report.json',
+			sources: new Map(),
+			log: console.log.bind(console),
+		};
+		const blocked = await run({ ...options, benchmarkPolicy: 'compare' });
+		a.equal(blocked.success, false);
+		a.equal(blocked.summary.failureCount, 1);
+		a.ok(blocked.testReport.tests[0]?.results[0]?.failureMessage.includes('V8 coverage'));
+		const previous = JSON.stringify(blocked.testReport);
+
+		const covered = await run(options);
+		a.ok(covered.coverage);
+		const uncovered = await run({
+			...options, ignoreCoverage: true, benchmarkPolicy: 'report',
+		});
+		for (const report of [covered, uncovered]) {
+			a.equal(report.success, true);
+			a.equal(report.summary.failureCount, 0);
+			a.equal(report.testReport.tests.length, 1);
+			a.equal(report.testReport.tests[0]?.results.length, 1);
+			a.equal(Object.values(report.benchmark?.benchmarks ?? {})[0]?.comparison.status, 'not-compared');
+		}
+		a.equal(JSON.stringify(blocked.testReport), previous);
+	});
+
 	s.test('node benchmark execution', async a => {
 		const dir = await mkdtemp(join(tmpdir(), 'cxl-benchmark-node-'));
 		const path = join(dir, 'benchmark.json');

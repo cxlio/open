@@ -22,6 +22,8 @@ import {
 } from './benchmark.js';
 import { registerImportMap } from './importmap.js';
 
+let suiteRunId = 0;
+
 type RunnerBridge = (command: RunnerCommand) => Promise<Result> | Result;
 
 declare global {
@@ -125,7 +127,9 @@ export default async function runNode(app: SpecRunner) {
 			process.stderr.write = ignoreOutput;
 		}
 		try {
-			const module: { default: Test } = await import(pathToFileURL(suitePath).href);
+			const entry = pathToFileURL(suitePath);
+			entry.searchParams.set('run', String(++suiteRunId));
+			const module: { default: Test } = await import(entry.href);
 			const suite = module.default;
 			return await suite.run(app.grep).then(() => suite);
 		} finally {

@@ -11,7 +11,7 @@ import * as puppeteer from 'puppeteer';
 import { type Coverage, type Report, generateReport } from './report.js';
 import { mergeScriptFunctions } from './coverage.js';
 import { parseGrep } from './grep.js';
-import { processBenchmarks } from './benchmark.js';
+import { getNodeBenchmarkEnvironment, processBenchmarks } from './benchmark.js';
 import { run } from './runner.js';
 import type {} from './runner-node.js';
 import {
@@ -3016,18 +3016,38 @@ export default spec('relative imports', s => s.test('modules', async a => {
 				sources: new Map(),
 				log: console.log.bind(console),
 			};
+			let baseline: string | undefined;
+			const checkBaseline = async () => {
+				if (baseline === undefined) a.equal(existsSync(path), false);
+				else a.equal(await readFile(path, 'utf8'), baseline);
+			};
+			const checkCovered = async () => {
+				const covered = await run(options);
+				a.ok(covered.coverage);
+				a.equal(covered.success, true);
+				a.equal(Object.values(covered.benchmark?.benchmarks ?? {})[0]?.comparison.status, 'not-compared');
+				await checkBaseline();
+			};
+			const { machine } = await getNodeBenchmarkEnvironment();
+			if (!machine) await checkCovered();
 			const report = await run({
 				...options, ignoreCoverage: true, updateBaselines: true,
 			});
-			a.equal(report.success, true);
-			a.equal(Object.keys(report.benchmark?.benchmarks ?? {}).length, 1);
+			const benchmarks = Object.values(report.benchmark?.benchmarks ?? {});
+			a.equal(benchmarks.length, 1);
 			a.ok(report.benchmark?.fingerprint.browser.startsWith('Node/'));
-			a.ok(/^[a-f\d]{64}$/.test(report.benchmark?.fingerprint.machine ?? ''));
-			const baseline = await readFile(path, 'utf8');
-			const covered = await run(options);
-			a.ok(covered.coverage);
-			a.equal(covered.success, true);
-			a.equal(Object.values(covered.benchmark?.benchmarks ?? {})[0]?.comparison.status, 'not-compared');
+			a.equal(report.benchmark?.fingerprint.machine, machine);
+			if (machine) {
+				a.equal(report.success, true);
+				a.ok(/^[a-f\d]{64}$/.test(machine));
+				baseline = await readFile(path, 'utf8');
+				await checkCovered();
+			} else {
+				a.equal(report.success, false);
+				a.equal(benchmarks[0]?.comparison.status, 'incompatible');
+				a.ok(benchmarks[0]?.comparison.reason?.includes('No usable machine ID'));
+				a.equal(existsSync(path), false);
+			}
 
 			for (const benchmarkPolicy of ['compare', 'capture'] as const) {
 				const blocked = await run({ ...options, benchmarkPolicy });
@@ -3035,7 +3055,7 @@ export default spec('relative imports', s => s.test('modules', async a => {
 				a.equal(blocked.success, false);
 				a.ok(blocked.benchmark?.environment !== report.benchmark?.environment);
 				a.ok(Object.values(blocked.benchmark?.benchmarks ?? {})[0]?.comparison.reason?.includes('--ignoreCoverage'));
-				a.equal(await readFile(path, 'utf8'), baseline);
+				await checkBaseline();
 			}
 		} finally {
 			await rm(dir, { recursive: true, force: true });
